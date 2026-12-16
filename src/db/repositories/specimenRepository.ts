@@ -4,6 +4,7 @@ import { coinTypeRepository } from './coinTypeRepository';
 import { tagRepository } from './tagRepository';
 import { valuationRepository } from './valuationRepository';
 import { conditionRepository } from './conditionRepository';
+import { imageStorage } from '../../services/storage/imageStorage';
 
 export interface CreateSpecimenInput {
   id?: string;
@@ -25,12 +26,14 @@ export interface CreateSpecimenInput {
   notes?: string | null;
   is_favorite?: number;
   tag_ids?: string[];
+  skip_coin_images?: boolean;
 }
 
 export interface SpecimenFilterOptions {
   search?: string;
   country?: string;
   metal?: string;
+  era?: string;
   denomination?: string;
   yearMin?: number;
   yearMax?: number;
@@ -59,18 +62,83 @@ export interface CollectionStatistics {
   periodDistribution: Array<{ period: string; count: number; percentage: number }>;
 }
 
-function parseSpecimenRow(row: any): Specimen {
-  let additional_images = [];
+function parseJsonSafe<T>(raw: any, fallback: T): T {
+  if (!raw || typeof raw !== 'string') return fallback;
   try {
-    additional_images = row.additional_images ? JSON.parse(row.additional_images) : [];
+    return JSON.parse(raw) as T;
   } catch {
-    additional_images = [];
+    return fallback;
   }
+}
+
+function collectSpecimenImageUris(db: ReturnType<typeof getDatabase>, ids: string[]): string[] {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => '?').join(',');
+  const specRows = db.getAllSync<{ obverse_image_path: string | null; reverse_image_path: string | null }>(
+    `SELECT obverse_image_path, reverse_image_path FROM specimens WHERE id IN (${placeholders});`,
+    ids
+  );
+  const imgRows = db.getAllSync<{ image_path: string | null; original_image_path: string | null; image_metadata: string | null }>(
+    `SELECT image_path, original_image_path, image_metadata FROM coin_images WHERE specimen_id IN (${placeholders});`,
+    ids
+  );
+
+  const candidates = new Set<string>();
+  for (const r of specRows) {
+    if (r.obverse_image_path) candidates.add(r.obverse_image_path);
+    if (r.reverse_image_path) candidates.add(r.reverse_image_path);
+  }
+  for (const r of imgRows) {
+    if (r.image_path) candidates.add(r.image_path);
+    if (r.original_image_path) candidates.add(r.original_image_path);
+    const meta = parseJsonSafe<{ inferencePath?: string }>(r.image_metadata, {});
+    if (meta.inferencePath) candidates.add(meta.inferencePath);
+  }
+  return Array.from(candidates);
+}
+
+function cleanupUnreferencedImages(db: ReturnType<typeof getDatabase>, candidates: string[]): void {
+  if (candidates.length === 0) return;
+  for (const uri of candidates) {
+    if (!uri.startsWith('file://')) continue;
+    const stillUsedSpec = db.getFirstSync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM specimens WHERE obverse_image_path = ? OR reverse_image_path = ?;',
+      [uri, uri]
+    );
+    const stillUsedImg = db.getFirstSync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM coin_images WHERE image_path = ? OR original_image_path = ?;',
+      [uri, uri]
+    );
+    if ((stillUsedSpec?.count ?? 0) === 0 && (stillUsedImg?.count ?? 0) === 0) {
+      imageStorage.deleteImage(uri).catch(() => {});
+    }
+  }
+}
+
+function parseSpecimenRow(row: any): Specimen {
+  const additional_images = parseJsonSafe<string[]>(row.additional_images, []);
 
   return {
-    ...row,
+    id: row.id,
+    coin_type_id: row.coin_type_id,
+    custom_name: row.custom_name ?? null,
+    obverse_image_path: row.obverse_image_path ?? null,
+    reverse_image_path: row.reverse_image_path ?? null,
     additional_images,
+    acquisition_date: row.acquisition_date ?? null,
+    acquisition_price: row.acquisition_price ?? null,
+    acquisition_currency: row.acquisition_currency || 'USD',
+    acquisition_source: row.acquisition_source ?? null,
+    seller: row.seller ?? null,
+    auction_reference: row.auction_reference ?? null,
+    user_grade: row.user_grade ?? null,
+    grading_service: row.grading_service ?? 'Raw',
+    certification_number: row.certification_number ?? null,
+    condition_notes: row.condition_notes ?? null,
+    notes: row.notes ?? null,
     is_favorite: row.is_favorite ?? 0,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
   };
 }
 
@@ -113,18 +181,20 @@ export const specimenRepository = {
         ]
       );
 
-      // Save specimen images to coin_images table if paths are provided
-      if (input.obverse_image_path) {
-        db.runSync(
-          'INSERT INTO coin_images (id, specimen_id, image_path, image_side, created_at) VALUES (?, ?, ?, ?, ?);',
-          [`img-${id}-obv`, id, input.obverse_image_path, 'obverse', now]
-        );
-      }
-      if (input.reverse_image_path) {
-        db.runSync(
-          'INSERT INTO coin_images (id, specimen_id, image_path, image_side, created_at) VALUES (?, ?, ?, ?, ?);',
-          [`img-${id}-rev`, id, input.reverse_image_path, 'reverse', now]
-        );
+      // Save specimen images to coin_images table if paths are provided (unless caller inserts multi-tier records)
+      if (!input.skip_coin_images) {
+        if (input.obverse_image_path) {
+          db.runSync(
+            'INSERT INTO coin_images (id, specimen_id, image_path, image_side, created_at) VALUES (?, ?, ?, ?, ?);',
+            [`img-${id}-obv`, id, input.obverse_image_path, 'obverse', now]
+          );
+        }
+        if (input.reverse_image_path) {
+          db.runSync(
+            'INSERT INTO coin_images (id, specimen_id, image_path, image_side, created_at) VALUES (?, ?, ?, ?, ?);',
+            [`img-${id}-rev`, id, input.reverse_image_path, 'reverse', now]
+          );
+        }
       }
 
       // Associate tags
@@ -247,14 +317,20 @@ export const specimenRepository = {
 
   delete(id: string): boolean {
     const db = getDatabase();
+    const candidates = collectSpecimenImageUris(db, [id]);
     // PRAGMA foreign_keys = ON ensures specimen_tags, coin_images, valuation_records,
     // condition_assessments cascade delete, but the related coin_type is NOT deleted.
     const result = db.runSync('DELETE FROM specimens WHERE id = ?;', [id]);
+    if (result.changes > 0) {
+      cleanupUnreferencedImages(db, candidates);
+    }
     return result.changes > 0;
   },
 
   bulkDelete(ids: string[]): number {
+    if (ids.length === 0) return 0;
     const db = getDatabase();
+    const candidates = collectSpecimenImageUris(db, ids);
     let totalDeleted = 0;
     db.withTransactionSync(() => {
       const stmt = db.prepareSync('DELETE FROM specimens WHERE id = ?;');
@@ -264,6 +340,9 @@ export const specimenRepository = {
       }
       stmt.finalizeSync();
     });
+    if (totalDeleted > 0) {
+      cleanupUnreferencedImages(db, candidates);
+    }
     return totalDeleted;
   },
 
@@ -312,17 +391,31 @@ export const specimenRepository = {
   list(options: SpecimenFilterOptions = {}): Specimen[] {
     const db = getDatabase();
     let query = `
-      SELECT s.*, 
-             ct.country, ct.denomination, ct.year_start, ct.year_end, 
-             ct.metal, ct.coin_series, ct.ruler, ct.mint, ct.historical_period,
-             v.estimated_value_min, v.estimated_value_max
+      SELECT s.*,
+             ct.id AS ct_id, ct.country AS ct_country, ct.denomination AS ct_denomination,
+             ct.year_start AS ct_year_start, ct.year_end AS ct_year_end,
+             ct.ruler AS ct_ruler, ct.mint AS ct_mint, ct.metal AS ct_metal,
+             ct.coin_series AS ct_coin_series, ct.historical_period AS ct_historical_period,
+             ct.catalog_references AS ct_catalog_references,
+             ct.obverse_description AS ct_obverse_description,
+             ct.reverse_description AS ct_reverse_description,
+             ct.shape AS ct_shape, ct.edge_type AS ct_edge_type,
+             ct.diameter_mm AS ct_diameter_mm, ct.weight_g AS ct_weight_g,
+             ct.is_reference_type AS ct_is_reference_type,
+             ct.created_at AS ct_created_at, ct.updated_at AS ct_updated_at,
+             v.id AS val_id, v.estimated_value_min AS val_min, v.estimated_value_max AS val_max,
+             v.melt_value AS val_melt, v.numismatic_premium AS val_premium,
+             v.currency AS val_currency, v.valuation_type AS val_type,
+             v.source AS val_source, v.comparable_sales AS val_comps,
+             v.confidence AS val_confidence, v.valuation_date AS val_date,
+             v.notes AS val_notes
       FROM specimens s
       JOIN coin_types ct ON s.coin_type_id = ct.id
       LEFT JOIN valuation_records v ON v.id = (
         SELECT vr2.id
         FROM valuation_records vr2
         WHERE vr2.specimen_id = s.id
-        ORDER BY vr2.valuation_date DESC
+        ORDER BY vr2.valuation_date DESC, vr2.rowid DESC
         LIMIT 1
       )
     `;
@@ -345,11 +438,12 @@ export const specimenRepository = {
         LOWER(IFNULL(ct.coin_series, '')) LIKE ? OR
         LOWER(IFNULL(ct.metal, '')) LIKE ? OR
         LOWER(IFNULL(ct.historical_period, '')) LIKE ? OR
+        LOWER(IFNULL(ct.catalog_references, '')) LIKE ? OR
         LOWER(IFNULL(s.custom_name, '')) LIKE ? OR
         LOWER(IFNULL(s.notes, '')) LIKE ? OR
         LOWER(IFNULL(s.user_grade, '')) LIKE ?
       )`);
-      params.push(term, term, term, term, term, term, term, term, term, term);
+      params.push(term, term, term, term, term, term, term, term, term, term, term);
     }
 
     if (options.country) {
@@ -360,6 +454,11 @@ export const specimenRepository = {
     if (options.metal) {
       whereClauses.push('LOWER(ct.metal) LIKE LOWER(?)');
       params.push(`%${options.metal}%`);
+    }
+
+    if (options.era) {
+      whereClauses.push('LOWER(IFNULL(ct.historical_period, \'\')) LIKE LOWER(?)');
+      params.push(`%${options.era}%`);
     }
 
     if (options.denomination) {
@@ -427,7 +526,7 @@ export const specimenRepository = {
         break;
       case 'created_at':
       default:
-        query += ` ORDER BY s.created_at ${sortDir}`;
+        query += ` ORDER BY s.created_at ${sortDir}, s.rowid ${sortDir}`;
         break;
     }
 
@@ -441,14 +540,114 @@ export const specimenRepository = {
     }
 
     const rows = db.getAllSync<any>(query, params);
-    return rows.map(row => {
+    if (rows.length === 0) return [];
+
+    // Batch-load tags and latest condition assessments for all matched specimens (eliminates N+1 queries)
+    const specimenIds = rows.map((r) => r.id);
+    const placeholders = specimenIds.map(() => '?').join(',');
+
+    const tagRows = db.getAllSync<Tag & { specimen_id: string }>(
+      `SELECT st.specimen_id, t.id, t.name, t.color
+       FROM specimen_tags st
+       JOIN tags t ON st.tag_id = t.id
+       WHERE st.specimen_id IN (${placeholders})
+       ORDER BY t.name ASC;`,
+      specimenIds
+    );
+    const tagsBySpecimen = new Map<string, Tag[]>();
+    for (const tr of tagRows) {
+      const list = tagsBySpecimen.get(tr.specimen_id) || [];
+      list.push({ id: tr.id, name: tr.name, color: tr.color });
+      tagsBySpecimen.set(tr.specimen_id, list);
+    }
+
+    const condRows = db.getAllSync<any>(
+      `SELECT ca.*
+       FROM condition_assessments ca
+       WHERE ca.specimen_id IN (${placeholders})
+         AND ca.rowid = (
+           SELECT ca2.rowid
+           FROM condition_assessments ca2
+           WHERE ca2.specimen_id = ca.specimen_id
+           ORDER BY ca2.created_at DESC, ca2.rowid DESC
+           LIMIT 1
+         );`,
+      specimenIds
+    );
+    const condBySpecimen = new Map<string, ConditionAssessment>();
+    for (const cr of condRows) {
+      condBySpecimen.set(cr.specimen_id, {
+        ...cr,
+        observations: parseJsonSafe(cr.observations, []),
+        is_certified: cr.is_certified ?? 0,
+      });
+    }
+
+    return rows.map((row) => {
       const specimen = parseSpecimenRow(row);
-      specimen.coin_type = coinTypeRepository.getById(specimen.coin_type_id) ?? undefined;
-      specimen.tags = tagRepository.getTagsForSpecimen(specimen.id);
-      specimen.latest_valuation = valuationRepository.getLatestForSpecimen(specimen.id) ?? undefined;
-      specimen.latest_condition = conditionRepository.getLatestForSpecimen(specimen.id) ?? undefined;
+      specimen.coin_type = {
+        id: row.ct_id,
+        country: row.ct_country,
+        denomination: row.ct_denomination,
+        year_start: row.ct_year_start,
+        year_end: row.ct_year_end,
+        ruler: row.ct_ruler,
+        mint: row.ct_mint,
+        metal: row.ct_metal,
+        coin_series: row.ct_coin_series,
+        historical_period: row.ct_historical_period,
+        catalog_references: parseJsonSafe<string[]>(row.ct_catalog_references, []),
+        obverse_description: row.ct_obverse_description,
+        reverse_description: row.ct_reverse_description,
+        shape: row.ct_shape,
+        edge_type: row.ct_edge_type,
+        diameter_mm: row.ct_diameter_mm,
+        weight_g: row.ct_weight_g,
+        is_reference_type: row.ct_is_reference_type ?? 0,
+        created_at: row.ct_created_at,
+        updated_at: row.ct_updated_at,
+      };
+      if (row.val_id) {
+        specimen.latest_valuation = {
+          id: row.val_id,
+          specimen_id: row.id,
+          estimated_value_min: row.val_min,
+          estimated_value_max: row.val_max,
+          melt_value: row.val_melt ?? null,
+          numismatic_premium: row.val_premium ?? null,
+          currency: row.val_currency || 'USD',
+          valuation_type: row.val_type || 'numismatic_market',
+          source: row.val_source,
+          comparable_sales: parseJsonSafe(row.val_comps, []),
+          confidence: row.val_confidence,
+          valuation_date: row.val_date,
+          notes: row.val_notes ?? null,
+        };
+      }
+      specimen.tags = tagsBySpecimen.get(specimen.id) || [];
+      specimen.latest_condition = condBySpecimen.get(specimen.id);
       return specimen;
     });
+  },
+
+  getDistinctFilterValues(): { countries: string[]; metals: string[]; eras: string[] } {
+    const db = getDatabase();
+    const countries = db
+      .getAllSync<{ val: string }>(
+        'SELECT DISTINCT ct.country AS val FROM specimens s JOIN coin_types ct ON s.coin_type_id = ct.id WHERE ct.country IS NOT NULL ORDER BY ct.country ASC;'
+      )
+      .map((r) => r.val);
+    const metals = db
+      .getAllSync<{ val: string }>(
+        'SELECT DISTINCT ct.metal AS val FROM specimens s JOIN coin_types ct ON s.coin_type_id = ct.id WHERE ct.metal IS NOT NULL ORDER BY ct.metal ASC;'
+      )
+      .map((r) => r.val);
+    const eras = db
+      .getAllSync<{ val: string }>(
+        'SELECT DISTINCT ct.historical_period AS val FROM specimens s JOIN coin_types ct ON s.coin_type_id = ct.id WHERE ct.historical_period IS NOT NULL ORDER BY ct.historical_period ASC;'
+      )
+      .map((r) => r.val);
+    return { countries, metals, eras };
   },
 
   getCollectionStatistics(): CollectionStatistics {
@@ -471,7 +670,7 @@ export const specimenRepository = {
         SELECT vr2.id
         FROM valuation_records vr2
         WHERE vr2.specimen_id = s.id
-        ORDER BY vr2.valuation_date DESC
+        ORDER BY vr2.valuation_date DESC, vr2.rowid DESC
         LIMIT 1
       );
     `);

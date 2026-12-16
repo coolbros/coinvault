@@ -1,6 +1,4 @@
-import {
-  CoinIdentificationProvider,
-} from './providerInterface';
+import { CoinIdentificationProvider } from './providerInterface';
 import {
   IdentificationInput,
   CoinIdentificationResult,
@@ -9,24 +7,39 @@ import {
 import { SEED_COIN_TYPES } from '../../db/seedData';
 
 export class MockCoinIdentificationProvider implements CoinIdentificationProvider {
-  providerName = 'Mock Numismatic AI Engine (Offline / Sandbox)';
+  providerName = 'Offline Catalog Demo Matcher';
 
   async identify(input: IdentificationInput): Promise<CoinIdentificationResult> {
-    // Simulate real network/inference latency
-    await new Promise((resolve) => setTimeout(resolve, 1400));
+    await new Promise((resolve) => setTimeout(resolve, 450));
 
-    const countryHint = input.userHints?.countryHint?.toLowerCase();
+    const sampleId = input.userHints?.sampleCoinId;
+    const countryHint = input.userHints?.countryHint?.trim().toLowerCase();
     const yearHint = input.userHints?.yearHint;
 
-    // Match candidate from curated numismatic knowledge base if hint or default
-    let match = SEED_COIN_TYPES[0]; // Default: British India 1947 1 Rupee
+    let match = SEED_COIN_TYPES[0];
 
-    if (countryHint) {
+    if (sampleId) {
+      const byId = SEED_COIN_TYPES.find((c) => c.id === sampleId);
+      if (byId) match = byId;
+    } else if (countryHint && yearHint !== undefined && !Number.isNaN(yearHint)) {
+      const exactBoth = SEED_COIN_TYPES.find(
+        (c) =>
+          c.country.toLowerCase().includes(countryHint) &&
+          c.year_start <= yearHint &&
+          c.year_end >= yearHint
+      );
+      const byCountry = SEED_COIN_TYPES.find((c) => c.country.toLowerCase().includes(countryHint));
+      if (exactBoth) match = exactBoth;
+      else if (byCountry) match = byCountry;
+    } else if (countryHint) {
       const found = SEED_COIN_TYPES.find(
-        (c) => c.country.toLowerCase().includes(countryHint)
+        (c) =>
+          c.country.toLowerCase().includes(countryHint) ||
+          c.coin_series.toLowerCase().includes(countryHint) ||
+          c.denomination.toLowerCase().includes(countryHint)
       );
       if (found) match = found;
-    } else if (yearHint) {
+    } else if (yearHint !== undefined && !Number.isNaN(yearHint)) {
       const found = SEED_COIN_TYPES.find(
         (c) => c.year_start <= yearHint && c.year_end >= yearHint
       );
@@ -34,39 +47,54 @@ export class MockCoinIdentificationProvider implements CoinIdentificationProvide
     }
 
     const hasBothSides = !!input.reverseImageUri;
-    const overallConfidence = hasBothSides ? 0.94 : 0.78;
-    const yearConfidence = hasBothSides ? 0.92 : 0.72;
+    const overallConfidence = hasBothSides ? 0.90 : 0.76;
+    const yearConfidence = hasBothSides ? 0.88 : 0.68;
 
     const uncertainAttrs: string[] = [];
     if (!hasBothSides) {
-      uncertainAttrs.push('mint_mark');
-      uncertainAttrs.push('reverse_legend');
+      uncertainAttrs.push('mint_mark', 'reverse_legend');
+    }
+    if (!sampleId && !countryHint && yearHint === undefined) {
+      uncertainAttrs.push('offline_demo_match');
     }
 
-    const alternatives = [
-      {
-        country: match.country,
-        denomination: match.denomination,
-        year: match.year_start - 1,
-        coin_type: `${match.country} ${match.denomination} (Earlier Variety)`,
-        confidence: 0.14,
-        distinguishing_features: 'Varied mint mark placement or obverse portrait variety',
-      },
-    ];
+    const otherCandidates = SEED_COIN_TYPES.filter((c) => c.id !== match.id)
+      .slice(0, 2)
+      .map((alt, idx) => ({
+        country: alt.country,
+        denomination: alt.denomination,
+        year: alt.year_start,
+        coin_type: `${alt.country} ${alt.denomination} (${alt.coin_series})`,
+        confidence: idx === 0 ? 0.22 : 0.14,
+        distinguishing_features: `${alt.metal} • ${alt.historical_period}`,
+      }));
+
+    const matchedYear =
+      yearHint !== undefined && !Number.isNaN(yearHint) && yearHint >= match.year_start && yearHint <= match.year_end
+        ? yearHint
+        : match.year_start;
 
     const result: CoinIdentificationResult = {
       country: match.country,
       denomination: match.denomination,
-      year: match.year_start,
+      year: matchedYear,
       year_start: match.year_start,
       year_end: match.year_end,
-      currency: match.denomination.includes('Rupee') ? 'Rupee' : match.denomination.includes('Dollar') ? 'Dollar' : 'Standard Currency',
+      currency: match.denomination.includes('Rupee')
+        ? 'Rupee'
+        : match.denomination.includes('Dollar')
+        ? 'Dollar'
+        : match.denomination.includes('Franc')
+        ? 'Franc'
+        : match.denomination.includes('Yen')
+        ? 'Yen'
+        : 'Standard Currency',
       issuing_authority: match.ruler || match.country,
       ruler: match.ruler || null,
-      mint: match.mint ? match.mint.split('/')[0].trim() : null,
-      mint_mark: hasBothSides ? (match.country === 'India' ? 'Dot / None' : 'P') : null,
+      mint: match.mint ? match.mint.split(/[,/]/)[0].trim() : null,
+      mint_mark: null,
       metal: match.metal,
-      coin_type: `${match.country} ${match.denomination} (${match.year_start})`,
+      coin_type: `${match.country} ${match.denomination} (${matchedYear > 0 ? matchedYear : `${Math.abs(matchedYear)} BCE`})`,
       coin_series: match.coin_series,
       historical_period: match.historical_period,
       shape: match.shape,
@@ -78,21 +106,20 @@ export class MockCoinIdentificationProvider implements CoinIdentificationProvide
       catalog_references: match.catalog_references,
       confidence: {
         overall: overallConfidence,
-        country: 0.98,
-        denomination: 0.95,
+        country: 0.92,
+        denomination: 0.90,
         year: yearConfidence,
-        mint: hasBothSides ? 0.85 : 0.40,
-        metal: 0.92,
-        series: 0.89,
+        mint: hasBothSides ? 0.75 : 0.40,
+        metal: 0.90,
+        series: 0.88,
       },
-      alternative_identifications: alternatives,
+      alternative_identifications: otherCandidates,
       uncertain_attributes: uncertainAttrs,
-      numismatic_notes: hasBothSides
-        ? 'Identified with high confidence using obverse portrait and reverse reverse motifs.'
-        : 'Single side captured: Reverse inscriptions were inferred. Verify reverse for definitive mint attribution.',
+      numismatic_notes:
+        'Offline Catalog Demo match (local reference data). Review and edit attributes before saving, or enable Gemini Vision in Profile Settings for live photo recognition.',
+      condition_assessment: null,
     };
 
-    // Validate with Zod schema to ensure structural guarantee
     return CoinIdentificationResultSchema.parse(result);
   }
 }

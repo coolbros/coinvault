@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, StyleSheet, ViewStyle, StyleProp, TouchableOpacity } from 'react-native';
-import { Colors, BorderRadius, Spacing } from '../constants/theme';
+import { BorderRadius, Spacing, useThemeColors } from '../constants/theme';
 
 export interface CardProps {
   children: React.ReactNode;
@@ -17,24 +17,26 @@ export const Card: React.FC<CardProps> = ({
   onPress,
   activeOpacity = 0.75,
 }) => {
+  const colors = useThemeColors();
+
   const getCardStyle = (): ViewStyle => {
     switch (variant) {
       case 'elevated':
         return {
-          backgroundColor: Colors.dark.elevated,
-          borderColor: Colors.dark.borderLight,
+          backgroundColor: colors.elevated,
+          borderColor: colors.borderLight,
         };
       case 'goldAccent':
         return {
-          backgroundColor: Colors.dark.surface,
-          borderColor: Colors.dark.primaryDark,
+          backgroundColor: colors.surface,
+          borderColor: colors.primaryDark,
           borderWidth: 1.2,
         };
       case 'surface':
       default:
         return {
-          backgroundColor: Colors.dark.surface,
-          borderColor: Colors.dark.border,
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
         };
     }
   };

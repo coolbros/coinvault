@@ -1,12 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, ViewStyle, TextStyle } from 'react-native';
-import { Colors, BorderRadius, Typography } from '../constants/theme';
+import { View, Text, StyleSheet, ViewStyle, StyleProp } from 'react-native';
+import { BorderRadius, useThemeColors } from '../constants/theme';
 
 export interface BadgeProps {
   label: string;
-  variant?: 'gold' | 'silver' | 'bronze' | 'copper' | 'nickel' | 'default' | 'success' | 'warning' | 'danger';
+  variant?: 'gold' | 'silver' | 'bronze' | 'copper' | 'nickel' | 'default' | 'success' | 'warning' | 'danger' | 'info';
   size?: 'sm' | 'md';
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 }
 
 export const Badge: React.FC<BadgeProps> = ({
@@ -15,30 +15,34 @@ export const Badge: React.FC<BadgeProps> = ({
   size = 'md',
   style,
 }) => {
+  const colors = useThemeColors();
+
   const getColors = () => {
     switch (variant) {
       case 'gold':
-        return { bg: '#332A15', border: Colors.dark.primary, text: Colors.dark.primaryLight };
+        return { bg: colors.primaryMuted, border: colors.primary, text: colors.primary };
       case 'silver':
-        return { bg: '#25292D', border: Colors.dark.silver, text: '#E2E4E6' };
+        return { bg: `${colors.silver}22`, border: colors.silver, text: colors.silver };
       case 'bronze':
-        return { bg: '#332215', border: Colors.dark.bronze, text: '#E5A570' };
+        return { bg: `${colors.bronze}22`, border: colors.bronze, text: colors.bronze };
       case 'copper':
-        return { bg: '#331F15', border: Colors.dark.copper, text: '#DF8D5B' };
+        return { bg: `${colors.copper}22`, border: colors.copper, text: colors.copper };
       case 'nickel':
-        return { bg: '#23282C', border: Colors.dark.nickel, text: '#C7C9CD' };
+        return { bg: `${colors.nickel}22`, border: colors.nickel, text: colors.nickel };
       case 'success':
-        return { bg: Colors.dark.successMuted, border: Colors.dark.success, text: Colors.dark.success };
+        return { bg: colors.successMuted, border: colors.success, text: colors.success };
       case 'warning':
-        return { bg: Colors.dark.warningMuted, border: Colors.dark.warning, text: Colors.dark.warning };
+        return { bg: colors.warningMuted, border: colors.warning, text: colors.warning };
       case 'danger':
-        return { bg: Colors.dark.dangerMuted, border: Colors.dark.danger, text: Colors.dark.danger };
+        return { bg: colors.dangerMuted, border: colors.danger, text: colors.danger };
+      case 'info':
+        return { bg: colors.infoMuted, border: colors.info, text: colors.info };
       default:
-        return { bg: Colors.dark.elevated, border: Colors.dark.border, text: Colors.dark.textSecondary };
+        return { bg: colors.elevated, border: colors.border, text: colors.textSecondary };
     }
   };
 
-  const colors = getColors();
+  const palette = getColors();
   const isSm = size === 'sm';
 
   return (
@@ -46,10 +50,10 @@ export const Badge: React.FC<BadgeProps> = ({
       style={[
         styles.container,
         {
-          backgroundColor: colors.bg,
-          borderColor: colors.border,
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
           paddingVertical: isSm ? 2 : 4,
-          paddingHorizontal: isSm ? 6 : 10,
+          paddingHorizontal: isSm ? 7 : 10,
         },
         style,
       ]}
@@ -58,7 +62,7 @@ export const Badge: React.FC<BadgeProps> = ({
         style={[
           styles.text,
           {
-            color: colors.text,
+            color: palette.text,
             fontSize: isSm ? 10 : 12,
           },
         ]}

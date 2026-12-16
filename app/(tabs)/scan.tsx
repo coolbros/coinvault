@@ -6,26 +6,31 @@ import {
   TouchableOpacity,
   Image,
   ScrollView,
-  Alert,
   ActivityIndicator,
   TextInput,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Spacing, Typography, BorderRadius } from '../../src/constants/theme';
+import { Spacing, Typography, BorderRadius, useThemeColors } from '../../src/constants/theme';
 import { useScanStore } from '../../src/stores/scanStore';
 import { useSettingsStore } from '../../src/stores/settingsStore';
+import { useCollectionStore } from '../../src/stores/collectionStore';
 import { QualityIndicator } from '../../src/components/QualityIndicator';
 import { Button } from '../../src/components/Button';
 import { Card } from '../../src/components/Card';
+import { ActionModal } from '../../src/components/ActionModal';
+import { SEED_COIN_TYPES } from '../../src/db/seedData';
 
 export default function ScanScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
   const {
     obverseImageUri,
     reverseImageUri,
-    qualityAssessment,
+    obverseQuality,
+    reverseQuality,
     isAnalyzing,
     errorMessage,
     setObverseImage,
@@ -35,6 +40,7 @@ export default function ScanScreen() {
     saveAsUnidentifiedSpecimen,
   } = useScanStore();
 
+  const loadSpecimens = useCollectionStore((s) => s.loadSpecimens);
   const aiProvider = useSettingsStore((s) => s.aiProvider);
   const geminiApiKey = useSettingsStore((s) => s.geminiApiKey);
 
@@ -42,14 +48,21 @@ export default function ScanScreen() {
   const [showHints, setShowHints] = useState(false);
   const [countryHint, setCountryHint] = useState('');
   const [yearHint, setYearHint] = useState('');
+  const [selectedSampleId, setSelectedSampleId] = useState<string>(SEED_COIN_TYPES[0].id);
+
+  const [sourceModalSide, setSourceModalSide] = useState<'obverse' | 'reverse' | null>(null);
+  const [noticeModal, setNoticeModal] = useState<{ title: string; message: string } | null>(null);
 
   const pickImage = async (side: 'obverse' | 'reverse', useCamera: boolean) => {
     try {
-      let result;
+      let result: ImagePicker.ImagePickerResult;
       if (useCamera) {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
-          Alert.alert('Permission Needed', 'Camera access is required to photograph physical coins.');
+          setNoticeModal({
+            title: 'Camera Permission Required',
+            message: 'Please allow camera access in your device settings to photograph physical coins.',
+          });
           return;
         }
         result = await ImagePicker.launchCameraAsync({
@@ -58,6 +71,16 @@ export default function ScanScreen() {
           quality: 0.9,
         });
       } else {
+        if (Platform.OS !== 'web') {
+          const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (status !== 'granted') {
+            setNoticeModal({
+              title: 'Photo Library Permission Required',
+              message: 'Please allow photo library access to import coin photographs.',
+            });
+            return;
+          }
+        }
         result = await ImagePicker.launchImageLibraryAsync({
           allowsEditing: true,
           aspect: [1, 1],
@@ -69,26 +92,37 @@ export default function ScanScreen() {
         const uri = result.assets[0].uri;
         if (side === 'obverse') {
           await setObverseImage(uri);
-          setActiveSide('reverse'); // Auto-advance prompt to reverse
+          setActiveSide('reverse');
         } else {
           await setReverseImage(uri);
         }
       }
     } catch (err: any) {
       console.error('Error selecting coin photo:', err);
-      Alert.alert('Image Error', err.message || 'Could not load photograph.');
+      setNoticeModal({
+        title: 'Image Selection Failed',
+        message: err?.message || 'Could not load the selected photograph.',
+      });
     }
   };
 
   const handleRunIdentification = async () => {
     if (!obverseImageUri) {
-      Alert.alert('Missing Photo', 'Please photograph or select at least the obverse side of the coin.');
+      setNoticeModal({
+        title: 'Missing Obverse Photo',
+        message: 'Please capture or import at least the obverse (heads) side of the coin.',
+      });
       return;
     }
 
+    const parsedYear = yearHint.trim() ? parseInt(yearHint.trim(), 10) : undefined;
     const hints = {
       countryHint: countryHint.trim() || undefined,
-      yearHint: yearHint.trim() ? parseInt(yearHint.trim(), 10) : undefined,
+      yearHint: parsedYear !== undefined && !Number.isNaN(parsedYear) ? parsedYear : undefined,
+      sampleCoinId:
+        aiProvider === 'mock' && !countryHint.trim() && !yearHint.trim()
+          ? selectedSampleId
+          : undefined,
     };
 
     const result = await runIdentification(hints);
@@ -97,172 +131,317 @@ export default function ScanScreen() {
     }
   };
 
+  const isGeminiMissingKey = aiProvider === 'gemini' && !geminiApiKey.trim();
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Top Banner explaining Scanner */}
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      contentContainerStyle={styles.content}
+    >
+      {/* Top Info Banner */}
       <View style={styles.topInfo}>
         <View style={styles.badgeRow}>
-          <View style={styles.providerBadge}>
+          <View
+            style={[
+              styles.providerBadge,
+              {
+                backgroundColor: colors.surface,
+                borderColor: isGeminiMissingKey ? colors.warning : colors.primaryDark,
+              },
+            ]}
+          >
             <Ionicons
               name={aiProvider === 'gemini' ? 'flash' : 'cube-outline'}
               size={12}
-              color={Colors.dark.primary}
+              color={isGeminiMissingKey ? colors.warning : colors.primary}
             />
-            <Text style={styles.providerBadgeText}>
+            <Text
+              style={[
+                styles.providerBadgeText,
+                { color: isGeminiMissingKey ? colors.warning : colors.primary },
+              ]}
+            >
               {aiProvider === 'gemini'
-                ? geminiApiKey
+                ? geminiApiKey.trim()
                   ? 'Gemini 2.5 Flash Vision'
-                  : 'Gemini (No Key Set)'
-                : 'Numismatic Offline Engine'}
+                  : 'Gemini Selected — API Key Required'
+                : 'Offline Catalog Demo Mode'}
             </Text>
           </View>
         </View>
-        <Text style={styles.bannerTitle}>Numismatic Dual-Side Scanner</Text>
-        <Text style={styles.bannerSubtitle}>
-          Photograph obverse (heads) and reverse (tails) for maximum attribution confidence.
+        <Text style={[styles.bannerTitle, { color: colors.text }]}>
+          Numismatic Dual-Side Scanner
+        </Text>
+        <Text style={[styles.bannerSubtitle, { color: colors.textSecondary }]}>
+          Capture or import obverse (heads) and reverse (tails) photos for attribution and grading.
         </Text>
       </View>
+
+      {/* Missing Gemini Key Prompt */}
+      {isGeminiMissingKey && (
+        <Card style={[styles.warningCard, { borderColor: colors.warning }]} variant="surface">
+          <Ionicons name="key-outline" size={20} color={colors.warning} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.warningTitle, { color: colors.warning }]}>
+              Gemini API Key Not Configured
+            </Text>
+            <Text style={[styles.warningSub, { color: colors.textSecondary }]}>
+              Add your Google AI Studio key in Settings to use live photo recognition, or switch to Offline Catalog Demo.
+            </Text>
+          </View>
+          <Button
+            title="Settings"
+            size="sm"
+            variant="outline"
+            onPress={() => router.push('/(tabs)/profile')}
+          />
+        </Card>
+      )}
 
       {/* Dual Coin Photography Target Cards */}
       <View style={styles.photoDualRow}>
         {/* Obverse Box */}
         <View style={styles.photoCol}>
-          <Text style={styles.sideLabel}>1. OBVERSE (HEADS)</Text>
+          <Text style={[styles.sideLabel, { color: colors.textSecondary }]}>1. OBVERSE (HEADS)</Text>
           <TouchableOpacity
             style={[
               styles.coinFrame,
-              obverseImageUri ? styles.coinFrameFilled : null,
-              activeSide === 'obverse' ? styles.coinFrameActive : null,
+              {
+                backgroundColor: colors.surface,
+                borderColor: obverseImageUri
+                  ? colors.primaryDark
+                  : activeSide === 'obverse'
+                  ? colors.primary
+                  : colors.border,
+                borderStyle: obverseImageUri ? 'solid' : 'dashed',
+              },
             ]}
             onPress={() => {
               setActiveSide('obverse');
-              Alert.alert('Obverse Photograph', 'Choose capture source:', [
-                { text: 'Take Photo', onPress: () => pickImage('obverse', true) },
-                { text: 'Choose from Gallery', onPress: () => pickImage('obverse', false) },
-                { text: 'Cancel', style: 'cancel' },
-              ]);
+              setSourceModalSide('obverse');
             }}
             activeOpacity={0.8}
           >
             {obverseImageUri ? (
-              <Image source={{ uri: obverseImageUri }} style={styles.coinImage} resizeMode="cover" />
+              <>
+                <Image source={{ uri: obverseImageUri }} style={styles.coinImage} resizeMode="cover" />
+                <TouchableOpacity
+                  style={styles.removeBtn}
+                  onPress={() => setObverseImage(null)}
+                >
+                  <Ionicons name="close" size={14} color="#FFFFFF" />
+                </TouchableOpacity>
+                <View style={[styles.retakePill, { borderColor: colors.primary }]}>
+                  <Ionicons name="camera-reverse" size={12} color="#FFFFFF" />
+                  <Text style={styles.retakeText}>Replace</Text>
+                </View>
+              </>
             ) : (
               <View style={styles.emptyPhotoTarget}>
-                <View style={styles.targetRing}>
-                  <Ionicons name="camera" size={28} color={Colors.dark.primary} />
+                <View style={[styles.targetRing, { borderColor: colors.primaryDark }]}>
+                  <Ionicons name="camera" size={28} color={colors.primary} />
                 </View>
-                <Text style={styles.tapToCaptureText}>Tap to Capture</Text>
-                <Text style={styles.tapSub}>Align coin in circle</Text>
-              </View>
-            )}
-
-            {obverseImageUri && (
-              <View style={styles.retakePill}>
-                <Ionicons name="camera-reverse" size={12} color="#FFFFFF" />
-                <Text style={styles.retakeText}>Retake</Text>
+                <Text style={[styles.tapToCaptureText, { color: colors.text }]}>Tap to Add</Text>
+                <Text style={[styles.tapSub, { color: colors.textMuted }]}>Camera or Gallery</Text>
               </View>
             )}
           </TouchableOpacity>
+          <View style={styles.quickPickRow}>
+            {Platform.OS !== 'web' && (
+              <TouchableOpacity
+                style={[styles.quickPickBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                onPress={() => pickImage('obverse', true)}
+              >
+                <Ionicons name="camera-outline" size={14} color={colors.primary} />
+                <Text style={[styles.quickPickText, { color: colors.textSecondary }]}>Camera</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.quickPickBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              onPress={() => pickImage('obverse', false)}
+            >
+              <Ionicons name="images-outline" size={14} color={colors.primary} />
+              <Text style={[styles.quickPickText, { color: colors.textSecondary }]}>Gallery</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Reverse Box */}
         <View style={styles.photoCol}>
-          <Text style={styles.sideLabel}>2. REVERSE (TAILS)</Text>
+          <Text style={[styles.sideLabel, { color: colors.textSecondary }]}>2. REVERSE (TAILS)</Text>
           <TouchableOpacity
             style={[
               styles.coinFrame,
-              reverseImageUri ? styles.coinFrameFilled : null,
-              activeSide === 'reverse' ? styles.coinFrameActive : null,
+              {
+                backgroundColor: colors.surface,
+                borderColor: reverseImageUri
+                  ? colors.primaryDark
+                  : activeSide === 'reverse'
+                  ? colors.primary
+                  : colors.border,
+                borderStyle: reverseImageUri ? 'solid' : 'dashed',
+              },
             ]}
             onPress={() => {
               setActiveSide('reverse');
-              Alert.alert('Reverse Photograph', 'Choose capture source:', [
-                { text: 'Take Photo', onPress: () => pickImage('reverse', true) },
-                { text: 'Choose from Gallery', onPress: () => pickImage('reverse', false) },
-                { text: 'Cancel', style: 'cancel' },
-              ]);
+              setSourceModalSide('reverse');
             }}
             activeOpacity={0.8}
           >
             {reverseImageUri ? (
-              <Image source={{ uri: reverseImageUri }} style={styles.coinImage} resizeMode="cover" />
+              <>
+                <Image source={{ uri: reverseImageUri }} style={styles.coinImage} resizeMode="cover" />
+                <TouchableOpacity
+                  style={styles.removeBtn}
+                  onPress={() => setReverseImage(null)}
+                >
+                  <Ionicons name="close" size={14} color="#FFFFFF" />
+                </TouchableOpacity>
+                <View style={[styles.retakePill, { borderColor: colors.primary }]}>
+                  <Ionicons name="camera-reverse" size={12} color="#FFFFFF" />
+                  <Text style={styles.retakeText}>Replace</Text>
+                </View>
+              </>
             ) : (
               <View style={styles.emptyPhotoTarget}>
-                <View style={[styles.targetRing, { borderColor: Colors.dark.borderLight }]}>
-                  <Ionicons name="camera-outline" size={28} color={Colors.dark.textSecondary} />
+                <View style={[styles.targetRing, { borderColor: colors.borderLight }]}>
+                  <Ionicons name="camera-outline" size={28} color={colors.textSecondary} />
                 </View>
-                <Text style={styles.tapToCaptureText}>Tap to Capture</Text>
-                <Text style={styles.tapSub}>Recommended</Text>
-              </View>
-            )}
-
-            {reverseImageUri && (
-              <View style={styles.retakePill}>
-                <Ionicons name="camera-reverse" size={12} color="#FFFFFF" />
-                <Text style={styles.retakeText}>Retake</Text>
+                <Text style={[styles.tapToCaptureText, { color: colors.text }]}>Tap to Add</Text>
+                <Text style={[styles.tapSub, { color: colors.textMuted }]}>Recommended</Text>
               </View>
             )}
           </TouchableOpacity>
+          <View style={styles.quickPickRow}>
+            {Platform.OS !== 'web' && (
+              <TouchableOpacity
+                style={[styles.quickPickBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                onPress={() => pickImage('reverse', true)}
+              >
+                <Ionicons name="camera-outline" size={14} color={colors.textSecondary} />
+                <Text style={[styles.quickPickText, { color: colors.textSecondary }]}>Camera</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.quickPickBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              onPress={() => pickImage('reverse', false)}
+            >
+              <Ionicons name="images-outline" size={14} color={colors.textSecondary} />
+              <Text style={[styles.quickPickText, { color: colors.textSecondary }]}>Gallery</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
-      {/* Image Quality Analysis Feedback */}
-      {qualityAssessment && (
-        <QualityIndicator assessment={qualityAssessment} style={{ marginVertical: Spacing.sm }} />
+      {/* Independent Per-Side Quality Feedback */}
+      {obverseQuality && (
+        <QualityIndicator assessment={obverseQuality} label="Obverse" />
+      )}
+      {reverseQuality && (
+        <QualityIndicator assessment={reverseQuality} label="Reverse" />
       )}
 
-      {/* Single-side warning if obverse exists but reverse is missing */}
+      {/* Single-side notice */}
       {obverseImageUri && !reverseImageUri && (
-        <Card style={styles.singleSideWarning} variant="elevated">
-          <Ionicons name="information-circle" size={18} color={Colors.dark.info} />
-          <Text style={styles.singleSideText}>
-            Single-image mode: Year or mint mark on the reverse may have reduced certainty. Capturing both sides is strongly recommended.
+        <Card style={[styles.singleSideWarning, { borderLeftColor: colors.info }]} variant="elevated">
+          <Ionicons name="information-circle" size={18} color={colors.info} />
+          <Text style={[styles.singleSideText, { color: colors.textSecondary }]}>
+            Single-image mode: Mint mark or reverse legends may have reduced certainty. Adding the reverse improves attribution.
           </Text>
         </Card>
       )}
 
-      {/* Optional Hints Dropdown */}
+      {/* Offline Demo Sample Selector */}
+      {aiProvider === 'mock' && (
+        <Card style={styles.demoCard} variant="surface">
+          <Text style={[styles.hintInputLabel, { color: colors.primary }]}>
+            OFFLINE CATALOG DEMO — REFERENCE MATCH TARGET
+          </Text>
+          <Text style={[styles.demoSub, { color: colors.textSecondary }]}>
+            In offline mode, choose a catalog reference to simulate attribution (or enter hints below):
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sampleRow}>
+            {SEED_COIN_TYPES.slice(0, 6).map((c) => {
+              const isSelected = selectedSampleId === c.id;
+              return (
+                <TouchableOpacity
+                  key={c.id}
+                  style={[
+                    styles.sampleChip,
+                    {
+                      backgroundColor: isSelected ? colors.primary : colors.elevated,
+                      borderColor: isSelected ? colors.primary : colors.border,
+                    },
+                  ]}
+                  onPress={() => setSelectedSampleId(c.id)}
+                >
+                  <Text
+                    style={[
+                      styles.sampleChipText,
+                      { color: isSelected ? '#101214' : colors.textSecondary },
+                    ]}
+                  >
+                    {c.country.split(' ')[0]} {c.denomination}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </Card>
+      )}
+
+      {/* Optional Hints */}
       <TouchableOpacity
         style={styles.hintsToggle}
-        onPress={() => setShowHints(!showHints)}
+        onPress={() => setShowHints((v) => !v)}
       >
         <Ionicons
           name={showHints ? 'chevron-down' : 'chevron-forward'}
           size={16}
-          color={Colors.dark.primary}
+          color={colors.primary}
         />
-        <Text style={styles.hintsToggleText}>
+        <Text style={[styles.hintsToggleText, { color: colors.primary }]}>
           {showHints ? 'Hide Collector Hints' : 'Add Optional Hints (Country / Year)'}
         </Text>
       </TouchableOpacity>
 
       {showHints && (
         <Card style={styles.hintsCard} variant="surface">
-          <Text style={styles.hintInputLabel}>KNOWN COUNTRY / REGION</Text>
+          <Text style={[styles.hintInputLabel, { color: colors.textMuted }]}>
+            KNOWN COUNTRY / REGION
+          </Text>
           <TextInput
-            style={styles.hintInput}
+            style={[
+              styles.hintInput,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
             value={countryHint}
             onChangeText={setCountryHint}
-            placeholder="e.g. India, United States, Great Britain, Rome"
-            placeholderTextColor={Colors.dark.textMuted}
+            placeholder="e.g. India, United States, United Kingdom, Rome"
+            placeholderTextColor={colors.textMuted}
           />
-          <Text style={[styles.hintInputLabel, { marginTop: Spacing.sm }]}>KNOWN YEAR OR ERA</Text>
+          <Text style={[styles.hintInputLabel, { color: colors.textMuted, marginTop: Spacing.sm }]}>
+            KNOWN YEAR (USE NEGATIVE FOR BCE)
+          </Text>
           <TextInput
-            style={styles.hintInput}
+            style={[
+              styles.hintInput,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
             value={yearHint}
             onChangeText={setYearHint}
-            placeholder="e.g. 1947, 1881, or ancient era"
-            placeholderTextColor={Colors.dark.textMuted}
-            keyboardType="numeric"
+            placeholder="e.g. 1947, 1881, or -440"
+            placeholderTextColor={colors.textMuted}
+            keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
           />
         </Card>
       )}
 
       {/* Error Message banner */}
       {errorMessage && (
-        <Card style={styles.errorCard} variant="elevated">
-          <Ionicons name="warning" size={20} color={Colors.dark.danger} />
-          <Text style={styles.errorText}>{errorMessage}</Text>
+        <Card style={[styles.errorCard, { borderColor: colors.danger }]} variant="elevated">
+          <Ionicons name="warning" size={20} color={colors.danger} />
+          <Text style={[styles.errorText, { color: colors.danger }]}>{errorMessage}</Text>
           <Button
             title="Save as Unidentified Specimen"
             variant="outline"
@@ -270,7 +449,7 @@ export default function ScanScreen() {
             onPress={async () => {
               const spec = await saveAsUnidentifiedSpecimen();
               if (spec) {
-                Alert.alert('Saved', 'Saved as unidentified specimen in collection.');
+                loadSpecimens();
                 router.push(`/specimen/${spec.id}`);
               }
             }}
@@ -279,10 +458,16 @@ export default function ScanScreen() {
         </Card>
       )}
 
-      {/* Scan Action Buttons */}
+      {/* Action Buttons */}
       <View style={styles.buttonGroup}>
         <Button
-          title={isAnalyzing ? 'Analyzing Coin Characteristics...' : 'Identify with AI'}
+          title={
+            isAnalyzing
+              ? 'Analyzing Coin Characteristics...'
+              : aiProvider === 'gemini'
+              ? 'Identify with Gemini Vision'
+              : 'Preview Demo Attribution'
+          }
           icon={
             isAnalyzing ? (
               <ActivityIndicator size="small" color="#101214" />
@@ -297,7 +482,7 @@ export default function ScanScreen() {
           style={styles.primaryScanBtn}
         />
 
-        {obverseImageUri && (
+        {(obverseImageUri || reverseImageUri) && (
           <Button
             title="Clear & Start Over"
             variant="ghost"
@@ -307,62 +492,83 @@ export default function ScanScreen() {
           />
         )}
       </View>
+
+      {/* Cross-platform Photo Source Modal */}
+      <ActionModal
+        visible={sourceModalSide !== null}
+        title={sourceModalSide === 'obverse' ? 'Obverse Photograph' : 'Reverse Photograph'}
+        message="Choose how to provide the coin photograph:"
+        onClose={() => setSourceModalSide(null)}
+        actions={[
+          ...(Platform.OS !== 'web'
+            ? [
+                {
+                  label: 'Take Photo with Camera',
+                  variant: 'primary' as const,
+                  icon: 'camera-outline' as const,
+                  onPress: () => {
+                    if (sourceModalSide) pickImage(sourceModalSide, true);
+                  },
+                },
+              ]
+            : []),
+          {
+            label: 'Choose from Photo Library',
+            variant: Platform.OS === 'web' ? ('primary' as const) : ('secondary' as const),
+            icon: 'images-outline',
+            onPress: () => {
+              if (sourceModalSide) pickImage(sourceModalSide, false);
+            },
+          },
+          {
+            label: 'Cancel',
+            variant: 'cancel',
+            onPress: () => {},
+          },
+        ]}
+      />
+
+      <ActionModal
+        visible={noticeModal !== null}
+        title={noticeModal?.title || ''}
+        message={noticeModal?.message}
+        onClose={() => setNoticeModal(null)}
+        actions={[{ label: 'OK', variant: 'primary', onPress: () => {} }]}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.dark.background,
-  },
-  content: {
-    padding: Spacing.md,
-    paddingBottom: Spacing.xxl,
-  },
-  topInfo: {
-    marginBottom: Spacing.md,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    marginBottom: Spacing.xs,
-  },
+  container: { flex: 1 },
+  content: { padding: Spacing.md, paddingBottom: Spacing.xxl },
+  topInfo: { marginBottom: Spacing.md },
+  badgeRow: { flexDirection: 'row', marginBottom: Spacing.xs },
   providerBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.dark.surface,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
-    borderColor: Colors.dark.primaryDark,
-    gap: 4,
+    gap: 5,
   },
-  providerBadgeText: {
-    ...Typography.micro,
-    color: Colors.dark.primaryLight,
-    fontWeight: '700',
-  },
-  bannerTitle: {
-    ...Typography.header,
-    color: Colors.dark.text,
-  },
-  bannerSubtitle: {
-    ...Typography.body,
-    color: Colors.dark.textSecondary,
-    marginTop: 2,
-  },
-  photoDualRow: {
+  providerBadgeText: { ...Typography.micro, fontWeight: '700' },
+  bannerTitle: { ...Typography.header },
+  bannerSubtitle: { ...Typography.body, marginTop: 2 },
+  warningCard: {
     flexDirection: 'row',
-    gap: Spacing.md,
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.sm + 2,
     marginBottom: Spacing.md,
   },
-  photoCol: {
-    flex: 1,
-  },
+  warningTitle: { ...Typography.caption, fontWeight: '700' },
+  warningSub: { ...Typography.micro, marginTop: 2 },
+  photoDualRow: { flexDirection: 'row', gap: Spacing.md, marginBottom: Spacing.md },
+  photoCol: { flex: 1 },
   sideLabel: {
     ...Typography.micro,
-    color: Colors.dark.textSecondary,
     fontWeight: '700',
     letterSpacing: 0.8,
     marginBottom: Spacing.xs,
@@ -371,51 +577,36 @@ const styles = StyleSheet.create({
   coinFrame: {
     aspectRatio: 1,
     borderRadius: BorderRadius.xl,
-    backgroundColor: Colors.dark.surface,
     borderWidth: 2,
-    borderStyle: 'dashed',
-    borderColor: Colors.dark.border,
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
     position: 'relative',
   },
-  coinFrameFilled: {
-    borderStyle: 'solid',
-    borderColor: Colors.dark.primaryDark,
-  },
-  coinFrameActive: {
-    borderColor: Colors.dark.primary,
-  },
-  coinImage: {
-    width: '100%',
-    height: '100%',
-  },
-  emptyPhotoTarget: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Spacing.sm,
-  },
+  coinImage: { width: '100%', height: '100%' },
+  emptyPhotoTarget: { alignItems: 'center', justifyContent: 'center', padding: Spacing.sm },
   targetRing: {
     width: 60,
     height: 60,
     borderRadius: 30,
     borderWidth: 1.5,
-    borderColor: Colors.dark.primaryDark,
     borderStyle: 'dashed',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: Spacing.xs,
   },
-  tapToCaptureText: {
-    ...Typography.caption,
-    color: Colors.dark.text,
-    fontWeight: '600',
-  },
-  tapSub: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    marginTop: 1,
+  tapToCaptureText: { ...Typography.caption, fontWeight: '600' },
+  tapSub: { ...Typography.micro, marginTop: 1 },
+  removeBtn: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   retakePill: {
     position: 'absolute',
@@ -428,13 +619,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     borderWidth: 0.5,
-    borderColor: Colors.dark.primary,
   },
-  retakeText: {
-    ...Typography.micro,
-    color: '#FFFFFF',
-    fontWeight: '700',
+  retakeText: { ...Typography.micro, color: '#FFFFFF', fontWeight: '700' },
+  quickPickRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 6,
   },
+  quickPickBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1,
+  },
+  quickPickText: { ...Typography.micro, fontWeight: '600' },
   singleSideWarning: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -442,59 +644,36 @@ const styles = StyleSheet.create({
     marginVertical: Spacing.xs,
     gap: Spacing.xs,
     borderLeftWidth: 3,
-    borderLeftColor: Colors.dark.info,
   },
-  singleSideText: {
-    ...Typography.caption,
-    color: Colors.dark.textSecondary,
-    flex: 1,
+  singleSideText: { ...Typography.caption, flex: 1 },
+  demoCard: { padding: Spacing.md, marginVertical: Spacing.xs },
+  demoSub: { ...Typography.micro, marginBottom: Spacing.xs },
+  sampleRow: { gap: 6, paddingTop: 2 },
+  sampleChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
   },
+  sampleChipText: { ...Typography.micro, fontWeight: '700' },
   hintsToggle: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: Spacing.sm,
     gap: 4,
   },
-  hintsToggleText: {
-    ...Typography.caption,
-    color: Colors.dark.primary,
-    fontWeight: '600',
-  },
-  hintsCard: {
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-  },
-  hintInputLabel: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    letterSpacing: 0.6,
-    marginBottom: 4,
-  },
+  hintsToggleText: { ...Typography.caption, fontWeight: '600' },
+  hintsCard: { padding: Spacing.md, marginBottom: Spacing.md },
+  hintInputLabel: { ...Typography.micro, letterSpacing: 0.6, marginBottom: 4 },
   hintInput: {
-    backgroundColor: Colors.dark.elevated,
     borderRadius: BorderRadius.md,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    color: Colors.dark.text,
     fontSize: 14,
   },
-  errorCard: {
-    padding: Spacing.md,
-    marginVertical: Spacing.sm,
-    borderColor: Colors.dark.danger,
-    borderWidth: 1,
-  },
-  errorText: {
-    ...Typography.caption,
-    color: Colors.dark.danger,
-    marginTop: 4,
-  },
-  buttonGroup: {
-    marginTop: Spacing.md,
-  },
-  primaryScanBtn: {
-    height: 52,
-  },
+  errorCard: { padding: Spacing.md, marginVertical: Spacing.sm, borderWidth: 1 },
+  errorText: { ...Typography.caption, marginTop: 4 },
+  buttonGroup: { marginTop: Spacing.md },
+  primaryScanBtn: { height: 52 },
 });

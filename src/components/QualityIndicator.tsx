@@ -1,36 +1,41 @@
 import React from 'react';
-import { View, Text, StyleSheet, ViewStyle } from 'react-native';
+import { View, Text, StyleSheet, ViewStyle, StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, BorderRadius, Spacing, Typography } from '../constants/theme';
+import { BorderRadius, Spacing, Typography, useThemeColors } from '../constants/theme';
 
 export interface QualityAssessment {
-  blurScore: number;       // 0 to 1 (1 = razor sharp)
-  lightingScore: number;   // 0 to 1 (1 = balanced lighting)
-  framingScore: number;    // 0 to 1 (1 = well centered)
+  blurScore: number;
+  lightingScore: number;
+  framingScore: number;
   isAcceptable: boolean;
   issues: string[];
 }
 
 export interface QualityIndicatorProps {
   assessment: QualityAssessment | null;
-  style?: ViewStyle;
+  label?: string;
+  style?: StyleProp<ViewStyle>;
 }
 
 export const QualityIndicator: React.FC<QualityIndicatorProps> = ({
   assessment,
+  label,
   style,
 }) => {
+  const colors = useThemeColors();
   if (!assessment) return null;
 
   const isGood = assessment.isAcceptable && assessment.issues.length === 0;
+  const accent = isGood ? colors.success : colors.warning;
+  const bg = isGood ? colors.successMuted : colors.warningMuted;
 
   return (
     <View
       style={[
         styles.container,
         {
-          borderColor: isGood ? Colors.dark.success : Colors.dark.warning,
-          backgroundColor: isGood ? Colors.dark.successMuted : Colors.dark.warningMuted,
+          borderColor: accent,
+          backgroundColor: bg,
         },
         style,
       ]}
@@ -39,16 +44,12 @@ export const QualityIndicator: React.FC<QualityIndicatorProps> = ({
         <Ionicons
           name={isGood ? 'checkmark-circle' : 'alert-circle'}
           size={18}
-          color={isGood ? Colors.dark.success : Colors.dark.warning}
+          color={accent}
           style={styles.icon}
         />
-        <Text
-          style={[
-            styles.title,
-            { color: isGood ? Colors.dark.success : Colors.dark.warning },
-          ]}
-        >
-          {isGood ? 'Image Quality: Optimal for Numismatic AI' : 'Image Quality Warning'}
+        <Text style={[styles.title, { color: accent }]}>
+          {label ? `${label}: ` : ''}
+          {isGood ? 'Optimal Photo Quality' : 'Photo Quality Notice'}
         </Text>
       </View>
 
@@ -56,27 +57,33 @@ export const QualityIndicator: React.FC<QualityIndicatorProps> = ({
         <View style={styles.issuesList}>
           {assessment.issues.map((issue, idx) => (
             <View key={idx} style={styles.issueItem}>
-              <Text style={styles.bullet}>•</Text>
-              <Text style={styles.issueText}>{issue}</Text>
+              <Text style={[styles.bullet, { color: colors.warning }]}>•</Text>
+              <Text style={[styles.issueText, { color: colors.textSecondary }]}>{issue}</Text>
             </View>
           ))}
         </View>
       ) : null}
 
-      <View style={styles.metricsRow}>
+      <View style={[styles.metricsRow, { borderTopColor: colors.border }]}>
         <View style={styles.metric}>
-          <Text style={styles.metricLabel}>Focus</Text>
-          <Text style={styles.metricValue}>{Math.round(assessment.blurScore * 100)}%</Text>
+          <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Focus</Text>
+          <Text style={[styles.metricValue, { color: colors.text }]}>
+            {Math.round(assessment.blurScore * 100)}%
+          </Text>
         </View>
-        <View style={styles.metricDivider} />
+        <View style={[styles.metricDivider, { backgroundColor: colors.border }]} />
         <View style={styles.metric}>
-          <Text style={styles.metricLabel}>Lighting</Text>
-          <Text style={styles.metricValue}>{Math.round(assessment.lightingScore * 100)}%</Text>
+          <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Lighting</Text>
+          <Text style={[styles.metricValue, { color: colors.text }]}>
+            {Math.round(assessment.lightingScore * 100)}%
+          </Text>
         </View>
-        <View style={styles.metricDivider} />
+        <View style={[styles.metricDivider, { backgroundColor: colors.border }]} />
         <View style={styles.metric}>
-          <Text style={styles.metricLabel}>Framing</Text>
-          <Text style={styles.metricValue}>{Math.round(assessment.framingScore * 100)}%</Text>
+          <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Framing</Text>
+          <Text style={[styles.metricValue, { color: colors.text }]}>
+            {Math.round(assessment.framingScore * 100)}%
+          </Text>
         </View>
       </View>
     </View>
@@ -111,13 +118,11 @@ const styles = StyleSheet.create({
     marginVertical: 1,
   },
   bullet: {
-    color: Colors.dark.warning,
     marginRight: 6,
     fontSize: 12,
   },
   issueText: {
     ...Typography.caption,
-    color: Colors.dark.textSecondary,
     flex: 1,
   },
   metricsRow: {
@@ -127,25 +132,21 @@ const styles = StyleSheet.create({
     marginTop: Spacing.sm,
     paddingTop: Spacing.xs,
     borderTopWidth: 0.5,
-    borderTopColor: '#FFFFFF15',
   },
   metric: {
     alignItems: 'center',
   },
   metricLabel: {
     ...Typography.micro,
-    color: Colors.dark.textMuted,
     textTransform: 'uppercase',
   },
   metricValue: {
     ...Typography.caption,
-    color: Colors.dark.text,
     fontWeight: '700',
     marginTop: 2,
   },
   metricDivider: {
     width: 1,
     height: 16,
-    backgroundColor: '#FFFFFF15',
   },
 });

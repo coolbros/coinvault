@@ -2,10 +2,12 @@ import { DatabaseAdapter } from '../client';
 import { Migration } from './types';
 import { v1InitialSchema } from './v1_initial_schema';
 import { v2CompositeIndexes } from './v2_composite_indexes';
+import { v3SettingsAndValuationFields } from './v3_settings_and_valuation_fields';
 
 export const MIGRATIONS: Migration[] = [
   v1InitialSchema,
   v2CompositeIndexes,
+  v3SettingsAndValuationFields,
 ];
 
 export function getUserVersion(db: DatabaseAdapter): number {

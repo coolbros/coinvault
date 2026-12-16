@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,25 +7,44 @@ import {
   Image,
   TextInput,
   TouchableOpacity,
-  Alert,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Spacing, Typography, BorderRadius } from '../../src/constants/theme';
+import { Spacing, Typography, BorderRadius, useThemeColors } from '../../src/constants/theme';
 import { useScanStore } from '../../src/stores/scanStore';
 import { useSettingsStore } from '../../src/stores/settingsStore';
 import { useCollectionStore } from '../../src/stores/collectionStore';
 import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
 import { Badge } from '../../src/components/Badge';
+import { GradePicker } from '../../src/components/GradePicker';
+import { TagSelector } from '../../src/components/TagSelector';
+import { ActionModal } from '../../src/components/ActionModal';
+
+function parseOptionalFloat(raw: string): number | null | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = parseFloat(trimmed);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function parseOptionalInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '-') return null;
+  const num = parseInt(trimmed, 10);
+  return Number.isFinite(num) ? num : null;
+}
 
 export default function ScanConfirmScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
   const {
     obverseImageUri,
     reverseImageUri,
     identificationResult,
     editableAttributes,
+    usedProviderName,
     updateEditableAttribute,
     selectAlternative,
     confirmAndSaveSpecimen,
@@ -34,17 +53,48 @@ export default function ScanConfirmScreen() {
   } = useScanStore();
 
   const loadSpecimens = useCollectionStore((s) => s.loadSpecimens);
+  const tags = useCollectionStore((s) => s.tags);
+  const createTag = useCollectionStore((s) => s.createTag);
   const currencySymbol = useSettingsStore((s) => s.currencySymbol);
 
-  const [userGrade, setUserGrade] = useState('AU50');
+  const [yearInput, setYearInput] = useState(
+    editableAttributes.year !== null && editableAttributes.year !== undefined
+      ? String(editableAttributes.year)
+      : ''
+  );
+  const [weightInput, setWeightInput] = useState(
+    editableAttributes.weight_g ? String(editableAttributes.weight_g) : ''
+  );
+  const [userGrade, setUserGrade] = useState(
+    identificationResult?.condition_assessment?.estimated_grade || 'AU50'
+  );
   const [purchasePrice, setPurchasePrice] = useState('');
-  const [collectorNotes, setCollectorNotes] = useState('');
+  const [collectorNotes, setCollectorNotes] = useState(
+    editableAttributes.numismatic_notes || ''
+  );
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+
+  const [savedSpecimenId, setSavedSpecimenId] = useState<string | null>(null);
+  const [errorModal, setErrorModal] = useState<string | null>(null);
+
+  useEffect(() => {
+    setYearInput(
+      editableAttributes.year !== null && editableAttributes.year !== undefined
+        ? String(editableAttributes.year)
+        : ''
+    );
+    if (editableAttributes.weight_g) {
+      setWeightInput(String(editableAttributes.weight_g));
+    }
+  }, [editableAttributes.year, editableAttributes.weight_g]);
 
   if (!identificationResult || !obverseImageUri) {
     return (
-      <View style={styles.emptyContainer}>
-        <Text style={styles.emptyText}>No identification result found.</Text>
+      <View style={[styles.emptyContainer, { backgroundColor: colors.background }]}>
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+          No identification result found.
+        </Text>
         <Button title="Back to Scanner" onPress={() => router.replace('/(tabs)/scan')} />
       </View>
     );
@@ -52,132 +102,169 @@ export default function ScanConfirmScreen() {
 
   const confidence = identificationResult.confidence;
   const overallConfidencePct = Math.round(confidence.overall * 100);
+  const aiCond = identificationResult.condition_assessment;
+
+  const toggleTag = (tagId: string) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
+    );
+  };
 
   const handleConfirm = async () => {
+    if (!editableAttributes.country?.trim() || !editableAttributes.denomination?.trim()) {
+      setErrorModal('Country and Denomination are required before saving.');
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const priceNum = purchasePrice.trim() ? parseFloat(purchasePrice.trim()) : undefined;
+      const priceNum = parseOptionalFloat(purchasePrice);
       const specimen = await confirmAndSaveSpecimen(
         userGrade.trim() || undefined,
-        priceNum,
-        collectorNotes.trim() || undefined
+        priceNum ?? undefined,
+        collectorNotes.trim() || undefined,
+        selectedTagIds
       );
 
       if (specimen) {
         loadSpecimens();
-        Alert.alert(
-          'Specimen Preserved',
-          `${editableAttributes.country} ${editableAttributes.denomination} has been preserved in your numismatic inventory.`,
-          [
-            {
-              text: 'View Specimen',
-              onPress: () => router.replace(`/specimen/${specimen.id}`),
-            },
-            {
-              text: 'Go to Collection',
-              onPress: () => router.replace('/(tabs)/collection'),
-            },
-          ]
-        );
+        setSavedSpecimenId(specimen.id);
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to save specimen.');
+      setErrorModal(err?.message || 'Failed to save specimen.');
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      contentContainerStyle={styles.content}
+    >
       {/* Photo Previews */}
       <View style={styles.photoRow}>
-        <View style={styles.photoCard}>
+        <View
+          style={[
+            styles.photoCard,
+            { borderColor: colors.borderLight, backgroundColor: colors.surface },
+          ]}
+        >
           <Image source={{ uri: obverseImageUri }} style={styles.previewImage} resizeMode="cover" />
-          <View style={styles.sideBadge}><Text style={styles.sideBadgeText}>OBVERSE</Text></View>
+          <View style={[styles.sideBadge, { borderColor: colors.primary }]}>
+            <Text style={[styles.sideBadgeText, { color: colors.primaryLight }]}>OBVERSE</Text>
+          </View>
         </View>
 
         {reverseImageUri ? (
-          <View style={styles.photoCard}>
+          <View
+            style={[
+              styles.photoCard,
+              { borderColor: colors.borderLight, backgroundColor: colors.surface },
+            ]}
+          >
             <Image source={{ uri: reverseImageUri }} style={styles.previewImage} resizeMode="cover" />
-            <View style={styles.sideBadge}><Text style={styles.sideBadgeText}>REVERSE</Text></View>
+            <View style={[styles.sideBadge, { borderColor: colors.primary }]}>
+              <Text style={[styles.sideBadgeText, { color: colors.primaryLight }]}>REVERSE</Text>
+            </View>
           </View>
         ) : (
-          <View style={[styles.photoCard, styles.missingPhotoCard]}>
-            <Ionicons name="image-outline" size={32} color={Colors.dark.textMuted} />
-            <Text style={styles.missingPhotoText}>No Reverse</Text>
+          <View
+            style={[
+              styles.photoCard,
+              styles.missingPhotoCard,
+              { borderColor: colors.border, backgroundColor: colors.surface },
+            ]}
+          >
+            <Ionicons name="image-outline" size={32} color={colors.textMuted} />
+            <Text style={[styles.missingPhotoText, { color: colors.textMuted }]}>No Reverse</Text>
           </View>
         )}
       </View>
 
-      {/* Confidence Header Card */}
+      {/* Attribution Confidence Card */}
       <Card style={styles.confidenceCard} variant="surface">
         <View style={styles.confidenceRow}>
-          <View>
-            <Text style={styles.attributionTitle}>AI Numismatic Attribution</Text>
-            <Text style={styles.attributionSub}>
-              Review model inference and edit any attributes before preserving.
+          <View style={{ flex: 1, marginRight: Spacing.sm }}>
+            <Text style={[styles.attributionTitle, { color: colors.primary }]}>
+              {usedProviderName || 'Attribution Result'}
+            </Text>
+            <Text style={[styles.attributionSub, { color: colors.textSecondary }]}>
+              Review and edit any attributes before preserving to your vault.
             </Text>
           </View>
-          <View style={styles.confidenceBadge}>
-            <Text style={styles.confidenceScore}>{overallConfidencePct}%</Text>
-            <Text style={styles.confidenceLabel}>CONFIDENCE</Text>
+          <View
+            style={[
+              styles.confidenceBadge,
+              { backgroundColor: colors.elevated, borderColor: colors.primaryDark },
+            ]}
+          >
+            <Text style={[styles.confidenceScore, { color: colors.primary }]}>
+              {overallConfidencePct}%
+            </Text>
+            <Text style={[styles.confidenceLabel, { color: colors.textMuted }]}>CONFIDENCE</Text>
           </View>
         </View>
 
-        {/* Detailed attribute confidence chips */}
-        <View style={styles.confChipRow}>
-          <Badge
-            label={`Country: ${Math.round((confidence.country || 0.9) * 100)}%`}
-            variant="default"
-            size="sm"
-          />
-          <Badge
-            label={`Denom: ${Math.round((confidence.denomination || 0.9) * 100)}%`}
-            variant="default"
-            size="sm"
-          />
-          <Badge
-            label={`Year: ${Math.round((confidence.year || 0.8) * 100)}%`}
-            variant="default"
-            size="sm"
-          />
+        <View style={[styles.confChipRow, { borderTopColor: colors.border }]}>
+          <Badge label={`Country: ${Math.round((confidence.country || 0.9) * 100)}%`} size="sm" />
+          <Badge label={`Denom: ${Math.round((confidence.denomination || 0.9) * 100)}%`} size="sm" />
+          <Badge label={`Year: ${Math.round((confidence.year || 0.8) * 100)}%`} size="sm" />
           {confidence.mint !== undefined && (
-            <Badge
-              label={`Mint: ${Math.round(confidence.mint * 100)}%`}
-              variant="default"
-              size="sm"
-            />
+            <Badge label={`Mint: ${Math.round(confidence.mint * 100)}%`} size="sm" />
           )}
         </View>
       </Card>
 
-      {/* Alternative Candidates if available */}
-      {identificationResult.alternative_identifications.length > 0 && (
+      {/* Vision Condition Preview (if Gemini returned real visual condition observations) */}
+      {aiCond && (
         <Card style={styles.altCard} variant="elevated">
-          <Text style={styles.altHeader}>ALTERNATIVE CANDIDATES</Text>
+          <View style={styles.aiCondHeader}>
+            <Text style={[styles.altHeader, { color: colors.primary }]}>
+              AI VISUAL CONDITION ESTIMATE
+            </Text>
+            <Badge label={aiCond.estimated_grade} variant="gold" size="sm" />
+          </View>
+          <Text style={[styles.aiCondSummary, { color: colors.textSecondary }]}>
+            {aiCond.summary}
+          </Text>
+        </Card>
+      )}
+
+      {/* Alternative Candidates */}
+      {identificationResult.alternative_identifications.length > 0 && (
+        <Card style={[styles.altCard, { borderColor: colors.primaryDark }]} variant="elevated">
+          <Text style={[styles.altHeader, { color: colors.primary }]}>ALTERNATIVE CANDIDATES</Text>
           {identificationResult.alternative_identifications.map((alt, idx) => (
             <TouchableOpacity
               key={idx}
-              style={styles.altItem}
+              style={[styles.altItem, { borderBottomColor: colors.border }]}
               onPress={() => selectAlternative(idx)}
             >
               <View style={{ flex: 1 }}>
-                <Text style={styles.altTitle}>{alt.coin_type}</Text>
-                <Text style={styles.altMeta}>{alt.distinguishing_features}</Text>
+                <Text style={[styles.altTitle, { color: colors.text }]}>{alt.coin_type}</Text>
+                <Text style={[styles.altMeta, { color: colors.textMuted }]}>
+                  {alt.distinguishing_features}
+                </Text>
               </View>
-              <Badge label="Select" variant="gold" size="sm" />
+              <Badge label="Apply" variant="gold" size="sm" />
             </TouchableOpacity>
           ))}
         </Card>
       )}
 
-      {/* Editable Attributes Form */}
-      <Text style={styles.formSectionHeader}>VERIFIED NUMISMATIC ATTRIBUTES</Text>
+      {/* Editable Numismatic Attributes */}
+      <Text style={[styles.formSectionHeader, { color: colors.textSecondary }]}>
+        VERIFIED NUMISMATIC ATTRIBUTES
+      </Text>
       <Card style={styles.formCard} variant="surface">
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>COUNTRY OF ORIGIN</Text>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>COUNTRY OF ORIGIN *</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
             value={editableAttributes.country || ''}
             onChangeText={(t) => updateEditableAttribute('country', t)}
           />
@@ -185,31 +272,43 @@ export default function ScanConfirmScreen() {
 
         <View style={styles.rowInputs}>
           <View style={[styles.inputGroup, { flex: 2, marginRight: Spacing.sm }]}>
-            <Text style={styles.inputLabel}>DENOMINATION</Text>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>DENOMINATION *</Text>
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
               value={editableAttributes.denomination || ''}
               onChangeText={(t) => updateEditableAttribute('denomination', t)}
             />
           </View>
 
           <View style={[styles.inputGroup, { flex: 1 }]}>
-            <Text style={styles.inputLabel}>MINT YEAR</Text>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>YEAR (- BCE)</Text>
             <TextInput
-              style={styles.input}
-              value={editableAttributes.year ? String(editableAttributes.year) : ''}
-              onChangeText={(t) =>
-                updateEditableAttribute('year', t ? parseInt(t, 10) : null)
-              }
-              keyboardType="numeric"
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
+              value={yearInput}
+              onChangeText={(t) => {
+                setYearInput(t);
+                updateEditableAttribute('year', parseOptionalInt(t));
+              }}
+              keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
             />
           </View>
         </View>
 
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>CLASSIFICATION / COIN TYPE</Text>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+            SPECIMEN TITLE / COIN TYPE
+          </Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
             value={editableAttributes.coin_type || ''}
             onChangeText={(t) => updateEditableAttribute('coin_type', t)}
           />
@@ -217,96 +316,145 @@ export default function ScanConfirmScreen() {
 
         <View style={styles.rowInputs}>
           <View style={[styles.inputGroup, { flex: 1, marginRight: Spacing.sm }]}>
-            <Text style={styles.inputLabel}>METAL COMPOSITION</Text>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>METAL</Text>
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
               value={editableAttributes.metal || ''}
               onChangeText={(t) => updateEditableAttribute('metal', t)}
             />
           </View>
 
           <View style={[styles.inputGroup, { flex: 1 }]}>
-            <Text style={styles.inputLabel}>MINT / MINT MARK</Text>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>WEIGHT (G)</Text>
             <TextInput
-              style={styles.input}
-              value={editableAttributes.mint || ''}
-              onChangeText={(t) => updateEditableAttribute('mint', t)}
-              placeholder="e.g. Bombay, Phila, Rome"
-              placeholderTextColor={Colors.dark.textMuted}
-            />
-          </View>
-        </View>
-
-        <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>RULER / ISSUING AUTHORITY</Text>
-          <TextInput
-            style={styles.input}
-            value={editableAttributes.ruler || ''}
-            onChangeText={(t) => updateEditableAttribute('ruler', t)}
-            placeholder="e.g. King George VI, Republic, Augustus"
-            placeholderTextColor={Colors.dark.textMuted}
-          />
-        </View>
-
-        <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>CATALOG REFERENCES</Text>
-          <TextInput
-            style={styles.input}
-            value={editableAttributes.catalog_references?.join(', ') || ''}
-            onChangeText={(t) =>
-              updateEditableAttribute(
-                'catalog_references',
-                t.split(',').map((x) => x.trim()).filter(Boolean)
-              )
-            }
-            placeholder="e.g. KM# 559, RIC I 207"
-            placeholderTextColor={Colors.dark.textMuted}
-          />
-        </View>
-      </Card>
-
-      {/* Collector Physical Specimen Details */}
-      <Text style={styles.formSectionHeader}>SPECIMEN OWNERSHIP & CONDITION</Text>
-      <Card style={styles.formCard} variant="surface">
-        <View style={styles.rowInputs}>
-          <View style={[styles.inputGroup, { flex: 1, marginRight: Spacing.sm }]}>
-            <Text style={styles.inputLabel}>COLLECTOR GRADE</Text>
-            <TextInput
-              style={styles.input}
-              value={userGrade}
-              onChangeText={setUserGrade}
-              placeholder="e.g. VF30, XF45, AU55, MS63"
-              placeholderTextColor={Colors.dark.textMuted}
-            />
-          </View>
-
-          <View style={[styles.inputGroup, { flex: 1 }]}>
-            <Text style={styles.inputLabel}>PURCHASE PRICE ({currencySymbol})</Text>
-            <TextInput
-              style={styles.input}
-              value={purchasePrice}
-              onChangeText={setPurchasePrice}
-              placeholder="0.00"
-              placeholderTextColor={Colors.dark.textMuted}
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
+              value={weightInput}
+              onChangeText={(t) => {
+                setWeightInput(t);
+                updateEditableAttribute('weight_g', parseOptionalFloat(t) ?? null);
+              }}
+              placeholder="e.g. 11.66"
+              placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
             />
           </View>
         </View>
 
+        <View style={styles.rowInputs}>
+          <View style={[styles.inputGroup, { flex: 1, marginRight: Spacing.sm }]}>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>MINT / MINT MARK</Text>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
+              value={editableAttributes.mint || ''}
+              onChangeText={(t) => updateEditableAttribute('mint', t)}
+              placeholder="e.g. Bombay, Phila"
+              placeholderTextColor={colors.textMuted}
+            />
+          </View>
+
+          <View style={[styles.inputGroup, { flex: 1 }]}>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>RULER / AUTHORITY</Text>
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+              ]}
+              value={editableAttributes.ruler || ''}
+              onChangeText={(t) => updateEditableAttribute('ruler', t)}
+              placeholder="e.g. George VI"
+              placeholderTextColor={colors.textMuted}
+            />
+          </View>
+        </View>
+
         <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>PERSONAL NOTES / PROVENANCE</Text>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>CATALOG REFERENCES</Text>
           <TextInput
-            style={[styles.input, { height: 60, textAlignVertical: 'top' }]}
-            value={collectorNotes}
-            onChangeText={setCollectorNotes}
-            placeholder="Provenance, seller, auction lot, or personal observations..."
-            placeholderTextColor={Colors.dark.textMuted}
-            multiline
+            style={[
+              styles.input,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
+            value={editableAttributes.catalog_references?.join(', ') || ''}
+            onChangeText={(t) =>
+              updateEditableAttribute(
+                'catalog_references',
+                t
+                  .split(',')
+                  .map((x) => x.trim())
+                  .filter(Boolean)
+              )
+            }
+            placeholder="e.g. KM# 559, RIC I 207"
+            placeholderTextColor={colors.textMuted}
           />
         </View>
       </Card>
 
-      {/* Confirmation Actions */}
+      {/* Ownership & Condition */}
+      <Text style={[styles.formSectionHeader, { color: colors.textSecondary }]}>
+        SPECIMEN OWNERSHIP, GRADE & TAGS
+      </Text>
+      <Card style={styles.formCard} variant="surface">
+        <GradePicker value={userGrade} onChange={setUserGrade} label="COLLECTOR GRADE" />
+
+        <View style={styles.inputGroup}>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+            PURCHASE PRICE ({currencySymbol})
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              { backgroundColor: colors.elevated, borderColor: colors.border, color: colors.text },
+            ]}
+            value={purchasePrice}
+            onChangeText={setPurchasePrice}
+            placeholder="0.00"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="decimal-pad"
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+            PERSONAL NOTES / PROVENANCE
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              {
+                height: 68,
+                textAlignVertical: 'top',
+                backgroundColor: colors.elevated,
+                borderColor: colors.border,
+                color: colors.text,
+              },
+            ]}
+            value={collectorNotes}
+            onChangeText={setCollectorNotes}
+            placeholder="Provenance, seller, auction lot, or personal observations..."
+            placeholderTextColor={colors.textMuted}
+            multiline
+          />
+        </View>
+
+        <TagSelector
+          availableTags={tags}
+          selectedTagIds={selectedTagIds}
+          onToggleTag={toggleTag}
+          onCreateTag={(name, color) => createTag(name, color)}
+        />
+      </Card>
+
+      {/* Actions */}
       <View style={styles.actionGroup}>
         <Button
           title={isSaving ? 'Preserving to Vault...' : 'Confirm & Add to Collection'}
@@ -322,7 +470,7 @@ export default function ScanConfirmScreen() {
           title="Save as Unidentified Specimen"
           variant="outline"
           onPress={async () => {
-            const spec = await saveAsUnidentifiedSpecimen();
+            const spec = await saveAsUnidentifiedSpecimen(collectorNotes.trim() || undefined);
             if (spec) {
               loadSpecimens();
               router.replace(`/specimen/${spec.id}`);
@@ -343,60 +491,63 @@ export default function ScanConfirmScreen() {
           style={{ marginTop: Spacing.xs }}
         />
       </View>
+
+      <ActionModal
+        visible={savedSpecimenId !== null}
+        title="Specimen Preserved"
+        message={`${editableAttributes.country} ${editableAttributes.denomination} has been added to your vault.`}
+        onClose={() => {
+          if (savedSpecimenId) router.replace(`/specimen/${savedSpecimenId}`);
+        }}
+        actions={[
+          {
+            label: 'View Specimen',
+            variant: 'primary',
+            onPress: () => {
+              if (savedSpecimenId) router.replace(`/specimen/${savedSpecimenId}`);
+            },
+          },
+          {
+            label: 'Go to Collection',
+            variant: 'secondary',
+            onPress: () => router.replace('/(tabs)/collection'),
+          },
+          {
+            label: 'Scan Another Coin',
+            variant: 'cancel',
+            onPress: () => router.replace('/(tabs)/scan'),
+          },
+        ]}
+      />
+
+      <ActionModal
+        visible={errorModal !== null}
+        title="Validation Error"
+        message={errorModal || undefined}
+        onClose={() => setErrorModal(null)}
+        actions={[{ label: 'OK', variant: 'primary', onPress: () => {} }]}
+      />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.dark.background,
-  },
-  content: {
-    padding: Spacing.md,
-    paddingBottom: Spacing.xxl,
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: Spacing.xl,
-    backgroundColor: Colors.dark.background,
-  },
-  emptyText: {
-    ...Typography.subtitle,
-    color: Colors.dark.textSecondary,
-    marginBottom: Spacing.md,
-  },
-  photoRow: {
-    flexDirection: 'row',
-    gap: Spacing.md,
-    marginBottom: Spacing.md,
-  },
+  container: { flex: 1 },
+  content: { padding: Spacing.md, paddingBottom: Spacing.xxl },
+  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl },
+  emptyText: { ...Typography.subtitle, marginBottom: Spacing.md },
+  photoRow: { flexDirection: 'row', gap: Spacing.md, marginBottom: Spacing.md },
   photoCard: {
     flex: 1,
     aspectRatio: 1,
     borderRadius: BorderRadius.lg,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: Colors.dark.borderLight,
     position: 'relative',
-    backgroundColor: Colors.dark.surface,
   },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-  },
-  missingPhotoCard: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderStyle: 'dashed',
-  },
-  missingPhotoText: {
-    ...Typography.caption,
-    color: Colors.dark.textMuted,
-    marginTop: 4,
-  },
+  previewImage: { width: '100%', height: '100%' },
+  missingPhotoCard: { justifyContent: 'center', alignItems: 'center', borderStyle: 'dashed' },
+  missingPhotoText: { ...Typography.caption, marginTop: 4 },
   sideBadge: {
     position: 'absolute',
     bottom: 6,
@@ -406,51 +557,21 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: BorderRadius.sm,
     borderWidth: 0.5,
-    borderColor: Colors.dark.primary,
   },
-  sideBadgeText: {
-    color: Colors.dark.primaryLight,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  confidenceCard: {
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-  },
-  confidenceRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  attributionTitle: {
-    ...Typography.subtitle,
-    color: Colors.dark.primaryLight,
-  },
-  attributionSub: {
-    ...Typography.micro,
-    color: Colors.dark.textSecondary,
-    marginTop: 2,
-    maxWidth: 220,
-  },
+  sideBadgeText: { fontSize: 9, fontWeight: '700' },
+  confidenceCard: { padding: Spacing.md, marginBottom: Spacing.md },
+  confidenceRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  attributionTitle: { ...Typography.subtitle, fontWeight: '700' },
+  attributionSub: { ...Typography.micro, marginTop: 2 },
   confidenceBadge: {
-    backgroundColor: Colors.dark.elevated,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: BorderRadius.md,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: Colors.dark.primaryDark,
   },
-  confidenceScore: {
-    ...Typography.title,
-    color: Colors.dark.primaryLight,
-    fontWeight: '700',
-  },
-  confidenceLabel: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    fontSize: 8,
-  },
+  confidenceScore: { ...Typography.title, fontWeight: '700' },
+  confidenceLabel: { ...Typography.micro, fontSize: 8 },
   confChipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -458,74 +579,41 @@ const styles = StyleSheet.create({
     marginTop: Spacing.sm,
     paddingTop: Spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: Colors.dark.border,
   },
-  altCard: {
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-    borderColor: Colors.dark.primaryDark,
-    borderWidth: 1,
+  aiCondHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
   },
-  altHeader: {
-    ...Typography.micro,
-    color: Colors.dark.primary,
-    letterSpacing: 0.8,
-    marginBottom: Spacing.xs,
-  },
+  aiCondSummary: { ...Typography.caption, lineHeight: 18 },
+  altCard: { padding: Spacing.md, marginBottom: Spacing.md, borderWidth: 1 },
+  altHeader: { ...Typography.micro, letterSpacing: 0.8, marginBottom: Spacing.xs, fontWeight: '700' },
   altItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
     borderBottomWidth: 0.5,
-    borderBottomColor: Colors.dark.border,
   },
-  altTitle: {
-    ...Typography.caption,
-    color: Colors.dark.text,
-    fontWeight: '600',
-  },
-  altMeta: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    marginTop: 1,
-  },
+  altTitle: { ...Typography.caption, fontWeight: '600' },
+  altMeta: { ...Typography.micro, marginTop: 1 },
   formSectionHeader: {
     ...Typography.micro,
-    color: Colors.dark.textSecondary,
     letterSpacing: 0.8,
     marginBottom: Spacing.xs,
     marginLeft: 4,
   },
-  formCard: {
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-  },
-  inputGroup: {
-    marginBottom: Spacing.sm,
-  },
-  rowInputs: {
-    flexDirection: 'row',
-  },
-  inputLabel: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    letterSpacing: 0.6,
-    marginBottom: 4,
-  },
+  formCard: { padding: Spacing.md, marginBottom: Spacing.md },
+  inputGroup: { marginBottom: Spacing.sm },
+  rowInputs: { flexDirection: 'row' },
+  inputLabel: { ...Typography.micro, letterSpacing: 0.6, marginBottom: 4 },
   input: {
-    backgroundColor: Colors.dark.elevated,
     borderRadius: BorderRadius.md,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs + 2,
-    color: Colors.dark.text,
     fontSize: 14,
   },
-  actionGroup: {
-    marginTop: Spacing.sm,
-  },
-  confirmBtn: {
-    height: 52,
-  },
+  actionGroup: { marginTop: Spacing.sm },
+  confirmBtn: { height: 52 },
 });

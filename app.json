@@ -6,9 +6,32 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "plugins": [
-      "expo-router"
+      [
+        "expo-router",
+        {
+          "headers": {
+            "Cross-Origin-Embedder-Policy": "credentialless",
+            "Cross-Origin-Opener-Policy": "same-origin"
+          }
+        }
+      ],
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CoinVault accesses your photo library to import obverse and reverse coin photographs.",
+          "cameraPermission": "CoinVault uses your camera to photograph physical coins for cataloging and AI attribution."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "CoinVault uses your camera to capture obverse and reverse coin photographs."
+        }
+      ]
     ],
     "ios": {
       "supportsTablet": true

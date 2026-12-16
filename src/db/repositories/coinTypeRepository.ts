@@ -84,27 +84,78 @@ export const coinTypeRepository = {
     return row ? parseRow(row) : null;
   },
 
-  findExisting(country: string, denomination: string, year?: number | null): CoinType | null {
+  findExisting(country: string, denomination: string, year?: number | null, coinSeries?: string | null): CoinType | null {
     const db = getDatabase();
     let query = 'SELECT * FROM coin_types WHERE LOWER(country) = LOWER(?) AND LOWER(denomination) = LOWER(?)';
     const params: any[] = [country, denomination];
 
     if (year !== undefined && year !== null) {
-      query += ' AND (year_start IS NULL OR (year_start <= ? AND (year_end IS NULL OR year_end >= ?)))';
+      query += ' AND year_start IS NOT NULL AND year_start <= ? AND (year_end IS NULL OR year_end >= ?)';
       params.push(year, year);
+    } else {
+      query += ' AND year_start IS NULL';
     }
-    query += ' LIMIT 1;';
+
+    if (coinSeries && coinSeries.trim()) {
+      query += ' ORDER BY CASE WHEN LOWER(IFNULL(coin_series, \'\')) = LOWER(?) THEN 0 ELSE 1 END, is_reference_type DESC LIMIT 1;';
+      params.push(coinSeries.trim());
+    } else {
+      query += ' ORDER BY is_reference_type DESC LIMIT 1;';
+    }
 
     const row = db.getFirstSync<any>(query, params);
     return row ? parseRow(row) : null;
   },
 
   findOrCreate(input: CreateCoinTypeInput): CoinType {
-    const existing = this.findExisting(input.country, input.denomination, input.year_start);
+    const existing = this.findExisting(input.country, input.denomination, input.year_start, input.coin_series);
     if (existing) {
       return existing;
     }
     return this.create(input);
+  },
+
+  update(id: string, updates: Partial<CreateCoinTypeInput>): CoinType | null {
+    const db = getDatabase();
+    const existing = this.getById(id);
+    if (!existing) return null;
+
+    const fields: string[] = ['updated_at = ?'];
+    const values: any[] = [new Date().toISOString()];
+
+    const scalarFields: Array<keyof CreateCoinTypeInput> = [
+      'country',
+      'denomination',
+      'year_start',
+      'year_end',
+      'ruler',
+      'mint',
+      'metal',
+      'coin_series',
+      'historical_period',
+      'obverse_description',
+      'reverse_description',
+      'shape',
+      'edge_type',
+      'diameter_mm',
+      'weight_g',
+    ];
+
+    for (const key of scalarFields) {
+      if (updates[key] !== undefined) {
+        fields.push(`${key} = ?`);
+        values.push(updates[key]);
+      }
+    }
+
+    if (updates.catalog_references !== undefined) {
+      fields.push('catalog_references = ?');
+      values.push(JSON.stringify(updates.catalog_references || []));
+    }
+
+    values.push(id);
+    db.runSync(`UPDATE coin_types SET ${fields.join(', ')} WHERE id = ?;`, values);
+    return this.getById(id);
   },
 
   listAll(options?: { isReferenceOnly?: boolean; country?: string; metal?: string }): CoinType[] {

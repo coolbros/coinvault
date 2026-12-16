@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { Specimen, Tag, ValuationRecord, ConditionAssessment } from '../db/schema';
-import { specimenRepository, SpecimenFilterOptions, CollectionStatistics } from '../db/repositories/specimenRepository';
+import { specimenRepository, SpecimenFilterOptions, CollectionStatistics, CreateSpecimenInput } from '../db/repositories/specimenRepository';
+import { coinTypeRepository, CreateCoinTypeInput } from '../db/repositories/coinTypeRepository';
 import { tagRepository } from '../db/repositories/tagRepository';
 import { valuationRepository } from '../db/repositories/valuationRepository';
 import { conditionRepository } from '../db/repositories/conditionRepository';
+import { identificationRepository } from '../db/repositories/identificationRepository';
 
 export interface CollectionState {
   specimens: Specimen[];
@@ -34,8 +36,9 @@ export interface CollectionState {
   refreshStatistics: () => void;
   selectSpecimen: (id: string | null) => void;
   getSpecimenById: (id: string) => Specimen | null;
-  getSpecimenHistory: (id: string) => { valuations: ValuationRecord[]; conditions: ConditionAssessment[] };
-  updateSpecimenDetails: (id: string, updates: Partial<Specimen>) => Specimen | null;
+  getSpecimenHistory: (id: string) => { valuations: ValuationRecord[]; conditions: ConditionAssessment[]; identifications: any[] };
+  updateSpecimenDetails: (id: string, updates: Partial<CreateSpecimenInput>, coinTypeUpdates?: Partial<CreateCoinTypeInput>) => Specimen | null;
+  createTag: (name: string, color: string) => Tag;
   setViewMode: (mode: 'grid' | 'list') => void;
   setSearchQuery: (query: string) => void;
   setFilters: (filters: Partial<SpecimenFilterOptions>) => void;
@@ -81,6 +84,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
         searchQuery,
         selectedCountry,
         selectedMetal,
+        selectedEra,
         selectedCondition,
         selectedTagId,
         yearMin,
@@ -94,6 +98,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
         search: searchQuery || undefined,
         country: selectedCountry,
         metal: selectedMetal,
+        era: selectedEra,
         condition: selectedCondition,
         tagId: selectedTagId,
         yearMin,
@@ -150,11 +155,57 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
   getSpecimenHistory: (id: string) => {
     const valuations = valuationRepository.getHistoryForSpecimen(id);
     const conditions = conditionRepository.getHistoryForSpecimen(id);
-    return { valuations, conditions };
+    const identifications = identificationRepository.getBySpecimenId(id);
+    return { valuations, conditions, identifications };
   },
 
-  updateSpecimenDetails: (id: string, updates: Partial<Specimen>) => {
-    const updated = specimenRepository.update(id, updates);
+  createTag: (name: string, color: string) => {
+    const existing = tagRepository.findByName(name.trim());
+    if (existing) return existing;
+    const created = tagRepository.create(name.trim(), color);
+    get().loadTags();
+    return created;
+  },
+
+  updateSpecimenDetails: (
+    id: string,
+    updates: Partial<CreateSpecimenInput>,
+    coinTypeUpdates?: Partial<CreateCoinTypeInput>
+  ) => {
+    let nextUpdates = { ...updates };
+    if (coinTypeUpdates && Object.keys(coinTypeUpdates).length > 0) {
+      const current = specimenRepository.getById(id);
+      if (current?.coin_type) {
+        const ct = current.coin_type;
+        if (ct.is_reference_type === 1) {
+          // Fork a custom CoinType so the curated reference catalog stays intact
+          const customCt = coinTypeRepository.create({
+            country: coinTypeUpdates.country ?? ct.country,
+            denomination: coinTypeUpdates.denomination ?? ct.denomination,
+            year_start: coinTypeUpdates.year_start !== undefined ? coinTypeUpdates.year_start : ct.year_start,
+            year_end: coinTypeUpdates.year_end !== undefined ? coinTypeUpdates.year_end : ct.year_end,
+            ruler: coinTypeUpdates.ruler !== undefined ? coinTypeUpdates.ruler : ct.ruler,
+            mint: coinTypeUpdates.mint !== undefined ? coinTypeUpdates.mint : ct.mint,
+            metal: coinTypeUpdates.metal !== undefined ? coinTypeUpdates.metal : ct.metal,
+            coin_series: coinTypeUpdates.coin_series !== undefined ? coinTypeUpdates.coin_series : ct.coin_series,
+            historical_period: coinTypeUpdates.historical_period !== undefined ? coinTypeUpdates.historical_period : ct.historical_period,
+            catalog_references: coinTypeUpdates.catalog_references ?? ct.catalog_references,
+            obverse_description: coinTypeUpdates.obverse_description !== undefined ? coinTypeUpdates.obverse_description : ct.obverse_description,
+            reverse_description: coinTypeUpdates.reverse_description !== undefined ? coinTypeUpdates.reverse_description : ct.reverse_description,
+            shape: coinTypeUpdates.shape ?? ct.shape,
+            edge_type: coinTypeUpdates.edge_type ?? ct.edge_type,
+            diameter_mm: coinTypeUpdates.diameter_mm !== undefined ? coinTypeUpdates.diameter_mm : ct.diameter_mm,
+            weight_g: coinTypeUpdates.weight_g !== undefined ? coinTypeUpdates.weight_g : ct.weight_g,
+            is_reference_type: 0,
+          });
+          nextUpdates.coin_type_id = customCt.id;
+        } else {
+          coinTypeRepository.update(ct.id, coinTypeUpdates);
+        }
+      }
+    }
+
+    const updated = specimenRepository.update(id, nextUpdates);
     if (updated) {
       set({ selectedSpecimen: updated });
       get().loadSpecimens();
@@ -174,6 +225,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => ({
       ...state,
       selectedCountry: filters.country !== undefined ? filters.country : state.selectedCountry,
       selectedMetal: filters.metal !== undefined ? filters.metal : state.selectedMetal,
+      selectedEra: filters.era !== undefined ? filters.era : state.selectedEra,
       selectedCondition: filters.condition !== undefined ? filters.condition : state.selectedCondition,
       selectedTagId: filters.tagId !== undefined ? filters.tagId : state.selectedTagId,
       yearMin: filters.yearMin !== undefined ? filters.yearMin : state.yearMin,

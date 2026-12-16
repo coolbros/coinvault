@@ -6,6 +6,8 @@ export interface CreateValuationInput {
   specimen_id: string;
   estimated_value_min: number;
   estimated_value_max: number;
+  melt_value?: number | null;
+  numismatic_premium?: number | null;
   currency?: string;
   valuation_type?: 'numismatic_market' | 'intrinsic_metal' | 'auction_realized' | 'retail_asking';
   source: string;
@@ -44,14 +46,17 @@ export const valuationRepository = {
     db.runSync(
       `INSERT INTO valuation_records (
         id, specimen_id, estimated_value_min, estimated_value_max,
+        melt_value, numismatic_premium,
         currency, valuation_type, source, comparable_sales, confidence,
         valuation_date, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
         input.specimen_id,
         input.estimated_value_min,
         input.estimated_value_max,
+        input.melt_value ?? null,
+        input.numismatic_premium ?? null,
         input.currency || 'USD',
         input.valuation_type || 'numismatic_market',
         input.source,
@@ -83,7 +88,7 @@ export const valuationRepository = {
   getHistoryForSpecimen(specimenId: string): ValuationRecord[] {
     const db = getDatabase();
     const rows = db.getAllSync<any>(
-      'SELECT * FROM valuation_records WHERE specimen_id = ? ORDER BY valuation_date DESC;',
+      'SELECT * FROM valuation_records WHERE specimen_id = ? ORDER BY valuation_date DESC, rowid DESC;',
       [specimenId]
     );
     return rows.map(parseRow);

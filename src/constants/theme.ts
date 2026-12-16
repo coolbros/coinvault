@@ -127,3 +127,10 @@ export const Typography = {
 };
 
 export type ThemeColors = typeof Colors.dark;
+
+import { useSettingsStore } from '../stores/settingsStore';
+
+export function useThemeColors(): ThemeColors {
+  const themeMode = useSettingsStore((s) => s.themeMode);
+  return themeMode === 'light' ? Colors.light : Colors.dark;
+}

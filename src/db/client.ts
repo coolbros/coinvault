@@ -21,8 +21,17 @@ export function getDatabase(): DatabaseAdapter {
   if (!dbInstance) {
     const SQLite = require('expo-sqlite');
     dbInstance = SQLite.openDatabaseSync('coinvault.db');
+    try {
+      dbInstance!.execSync('PRAGMA foreign_keys = ON;');
+    } catch (err) {
+      console.warn('[db] Could not enable foreign_keys pragma:', err);
+    }
   }
   return dbInstance!;
+}
+
+export function isDatabaseReady(): boolean {
+  return isInitialized && dbInstance !== null;
 }
 
 export function setTestDatabase(customDb: DatabaseAdapter): void {
@@ -36,6 +45,7 @@ export function initializeDatabase(): DatabaseAdapter {
   }
 
   const db = getDatabase();
+  db.execSync('PRAGMA foreign_keys = ON;');
 
   // Run versioned migrations (uses PRAGMA user_version)
   runMigrations(db);

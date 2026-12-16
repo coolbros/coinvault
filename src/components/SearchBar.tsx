@@ -1,14 +1,14 @@
 import React from 'react';
-import { View, TextInput, StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
+import { View, TextInput, StyleSheet, TouchableOpacity, ViewStyle, StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, BorderRadius, Spacing, Typography } from '../constants/theme';
+import { BorderRadius, Spacing, Typography, useThemeColors } from '../constants/theme';
 
 export interface SearchBarProps {
   value: string;
   onChangeText: (text: string) => void;
   onClear?: () => void;
   placeholder?: string;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({
@@ -18,15 +18,26 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   placeholder = 'Search by country, year, ruler, mint...',
   style,
 }) => {
+  const colors = useThemeColors();
+
   return (
-    <View style={[styles.container, style]}>
-      <Ionicons name="search" size={18} color={Colors.dark.textSecondary} style={styles.searchIcon} />
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+        },
+        style,
+      ]}
+    >
+      <Ionicons name="search" size={18} color={colors.textSecondary} style={styles.searchIcon} />
       <TextInput
-        style={styles.input}
+        style={[styles.input, { color: colors.text }]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={Colors.dark.textMuted}
+        placeholderTextColor={colors.textMuted}
         returnKeyType="search"
         autoCorrect={false}
       />
@@ -38,7 +49,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           }}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="close-circle" size={18} color={Colors.dark.textSecondary} />
+          <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
     </View>
@@ -49,10 +60,8 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.dark.surface,
     borderRadius: BorderRadius.md,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
     paddingHorizontal: Spacing.md,
     height: 44,
   },
@@ -61,7 +70,6 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    color: Colors.dark.text,
     fontSize: Typography.body.fontSize,
     height: '100%',
     padding: 0,

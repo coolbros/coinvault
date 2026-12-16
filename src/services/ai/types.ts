@@ -19,6 +19,21 @@ export const AlternativeCandidateSchema = z.object({
   distinguishing_features: z.string(),
 });
 
+export const ConditionObservationSchema = z.object({
+  category: z.enum(['wear', 'luster', 'surface', 'scratches', 'cleaning', 'strike']),
+  observation: z.string(),
+  severity: z.enum(['minor', 'moderate', 'significant']).optional(),
+});
+
+export const VisionConditionAssessmentSchema = z.object({
+  estimated_grade: z.string(),
+  numerical_grade_min: z.number().min(1).max(70),
+  numerical_grade_max: z.number().min(1).max(70),
+  confidence: z.number().min(0).max(1),
+  summary: z.string(),
+  observations: z.array(ConditionObservationSchema).default([]),
+});
+
 export const CoinIdentificationResultSchema = z.object({
   country: z.string(),
   denomination: z.string(),
@@ -45,6 +60,7 @@ export const CoinIdentificationResultSchema = z.object({
   alternative_identifications: z.array(AlternativeCandidateSchema).default([]),
   uncertain_attributes: z.array(z.string()).default([]),
   numismatic_notes: z.string().nullable().optional(),
+  condition_assessment: VisionConditionAssessmentSchema.nullable().optional(),
 });
 
 export type ConfidenceBreakdown = z.infer<typeof ConfidenceBreakdownSchema>;
@@ -57,6 +73,7 @@ export interface IdentificationInput {
   userHints?: {
     countryHint?: string;
     yearHint?: number;
+    sampleCoinId?: string;
     notes?: string;
   };
 }
@@ -67,6 +84,9 @@ export interface CoinGradingInput {
   coinType: string;
   year?: number | null;
   metal?: string | null;
+  userGrade?: string | null;
+  gradingSystem?: 'sheldon_70' | 'european' | 'adjectival';
+  aiCondition?: z.infer<typeof VisionConditionAssessmentSchema> | null;
 }
 
 export interface ConditionAssessmentOutput {

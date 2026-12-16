@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, memo } from 'react';
+import React, { useState, useEffect, useCallback, memo, useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,24 +7,25 @@ import {
   TouchableOpacity,
   Modal,
   ScrollView,
-  Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Spacing, Typography, BorderRadius } from '../../src/constants/theme';
+import { Spacing, Typography, BorderRadius, ThemeColors, useThemeColors } from '../../src/constants/theme';
 import { useCollectionStore } from '../../src/stores/collectionStore';
 import { useSettingsStore } from '../../src/stores/settingsStore';
 import { SearchBar } from '../../src/components/SearchBar';
-import { Card } from '../../src/components/Card';
 import { CoinAvatar } from '../../src/components/CoinAvatar';
 import { Badge } from '../../src/components/Badge';
 import { Button } from '../../src/components/Button';
+import { ActionModal } from '../../src/components/ActionModal';
 import { Specimen } from '../../src/db/schema';
+import { specimenRepository } from '../../src/db/repositories/specimenRepository';
 
 const GridCoinCard = memo(function GridCoinCard({
   item,
   isSelected,
   isMultiSelectMode,
+  colors,
   formatPrice,
   onPress,
   onLongPress,
@@ -33,19 +34,24 @@ const GridCoinCard = memo(function GridCoinCard({
   item: Specimen;
   isSelected: boolean;
   isMultiSelectMode: boolean;
-  formatPrice: (amount: number | null | undefined) => string;
+  colors: ThemeColors;
+  formatPrice: (amount: number | null | undefined, sourceCurrency?: string) => string;
   onPress: () => void;
   onLongPress: () => void;
   onToggleFavorite: () => void;
 }) {
   const ct = item.coin_type;
   const val = item.latest_valuation;
+  const valMidpoint = val ? (val.estimated_value_min + val.estimated_value_max) / 2 : null;
 
   return (
     <TouchableOpacity
       style={[
         styles.gridCard,
-        isSelected && styles.selectedBorder,
+        {
+          backgroundColor: isSelected ? colors.primaryMuted : colors.surface,
+          borderColor: isSelected ? colors.primary : colors.border,
+        },
       ]}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -56,7 +62,7 @@ const GridCoinCard = memo(function GridCoinCard({
           <Ionicons
             name={isSelected ? 'checkbox' : 'square-outline'}
             size={20}
-            color={isSelected ? Colors.dark.primary : Colors.dark.textMuted}
+            color={isSelected ? colors.primary : colors.textMuted}
           />
         </View>
       )}
@@ -69,7 +75,7 @@ const GridCoinCard = memo(function GridCoinCard({
         <Ionicons
           name={item.is_favorite === 1 ? 'heart' : 'heart-outline'}
           size={18}
-          color={item.is_favorite === 1 ? '#E74C3C' : Colors.dark.textMuted}
+          color={item.is_favorite === 1 ? '#E74C3C' : colors.textMuted}
         />
       </TouchableOpacity>
 
@@ -83,11 +89,14 @@ const GridCoinCard = memo(function GridCoinCard({
         style={styles.avatarMargin}
       />
 
-      <Text style={styles.gridDenom} numberOfLines={1}>
+      <Text style={[styles.gridDenom, { color: colors.text }]} numberOfLines={1}>
         {ct?.denomination || 'Coin Specimen'}
       </Text>
-      <Text style={styles.gridCountry} numberOfLines={1}>
-        {ct?.country || 'Unknown'} {ct?.year_start ? `• ${ct.year_start > 0 ? ct.year_start : `${Math.abs(ct.year_start)} BCE`}` : ''}
+      <Text style={[styles.gridCountry, { color: colors.textSecondary }]} numberOfLines={1}>
+        {ct?.country || 'Unknown'}{' '}
+        {ct?.year_start
+          ? `• ${ct.year_start > 0 ? ct.year_start : `${Math.abs(ct.year_start)} BCE`}`
+          : ''}
       </Text>
 
       <View style={styles.gridBadgeRow}>
@@ -109,11 +118,11 @@ const GridCoinCard = memo(function GridCoinCard({
         ) : null}
       </View>
 
-      <Text style={styles.gridValuation}>
-        {val
-          ? formatPrice(val.estimated_value_max)
-          : item.acquisition_price
-          ? formatPrice(item.acquisition_price)
+      <Text style={[styles.gridValuation, { color: colors.primary }]}>
+        {valMidpoint !== null
+          ? formatPrice(valMidpoint, val?.currency)
+          : item.acquisition_price !== null
+          ? formatPrice(item.acquisition_price, item.acquisition_currency)
           : '—'}
       </Text>
     </TouchableOpacity>
@@ -124,6 +133,7 @@ const ListCoinCard = memo(function ListCoinCard({
   item,
   isSelected,
   isMultiSelectMode,
+  colors,
   formatPrice,
   onPress,
   onLongPress,
@@ -132,19 +142,24 @@ const ListCoinCard = memo(function ListCoinCard({
   item: Specimen;
   isSelected: boolean;
   isMultiSelectMode: boolean;
-  formatPrice: (amount: number | null | undefined) => string;
+  colors: ThemeColors;
+  formatPrice: (amount: number | null | undefined, sourceCurrency?: string) => string;
   onPress: () => void;
   onLongPress: () => void;
   onToggleFavorite: () => void;
 }) {
   const ct = item.coin_type;
   const val = item.latest_valuation;
+  const valMidpoint = val ? (val.estimated_value_min + val.estimated_value_max) / 2 : null;
 
   return (
     <TouchableOpacity
       style={[
         styles.listCard,
-        isSelected && styles.selectedBorder,
+        {
+          backgroundColor: isSelected ? colors.primaryMuted : colors.surface,
+          borderColor: isSelected ? colors.primary : colors.border,
+        },
       ]}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -155,7 +170,7 @@ const ListCoinCard = memo(function ListCoinCard({
           <Ionicons
             name={isSelected ? 'checkbox' : 'square-outline'}
             size={22}
-            color={isSelected ? Colors.dark.primary : Colors.dark.textMuted}
+            color={isSelected ? colors.primary : colors.textMuted}
           />
         </View>
       )}
@@ -171,7 +186,7 @@ const ListCoinCard = memo(function ListCoinCard({
 
       <View style={styles.listDetails}>
         <View style={styles.listHeaderRow}>
-          <Text style={styles.listTitle} numberOfLines={1}>
+          <Text style={[styles.listTitle, { color: colors.text }]} numberOfLines={1}>
             {item.custom_name || `${ct?.country} ${ct?.denomination}`}
           </Text>
           <TouchableOpacity
@@ -181,13 +196,19 @@ const ListCoinCard = memo(function ListCoinCard({
             <Ionicons
               name={item.is_favorite === 1 ? 'heart' : 'heart-outline'}
               size={18}
-              color={item.is_favorite === 1 ? '#E74C3C' : Colors.dark.textMuted}
+              color={item.is_favorite === 1 ? '#E74C3C' : colors.textMuted}
             />
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.listSubtitle}>
-          {ct?.country} • {ct?.year_start ? (ct.year_start > 0 ? ct.year_start : `${Math.abs(ct.year_start)} BCE`) : 'Undated'} {ct?.mint ? `• Mint: ${ct.mint}` : ''}
+        <Text style={[styles.listSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+          {ct?.country} •{' '}
+          {ct?.year_start
+            ? ct.year_start > 0
+              ? ct.year_start
+              : `${Math.abs(ct.year_start)} BCE`
+            : 'Undated'}{' '}
+          {ct?.mint ? `• ${ct.mint}` : ''}
         </Text>
 
         <View style={styles.listBadges}>
@@ -196,7 +217,7 @@ const ListCoinCard = memo(function ListCoinCard({
           ) : null}
           {ct?.metal ? (
             <Badge
-              label={ct.metal}
+              label={ct.metal.split(' ')[0]}
               variant={
                 ct.metal.toLowerCase().includes('gold')
                   ? 'gold'
@@ -208,22 +229,22 @@ const ListCoinCard = memo(function ListCoinCard({
               style={{ marginRight: 6 }}
             />
           ) : null}
-          {item.grading_service && item.grading_service !== 'Raw' ? (
-            <Badge label={item.grading_service} variant="warning" size="sm" />
-          ) : null}
+          {item.tags?.slice(0, 1).map((t) => (
+            <Badge key={t.id} label={t.name} variant="default" size="sm" />
+          ))}
         </View>
       </View>
 
       <View style={styles.listPriceCol}>
-        <Text style={styles.listPriceText}>
-          {val
-            ? formatPrice(val.estimated_value_max)
-            : item.acquisition_price
-            ? formatPrice(item.acquisition_price)
+        <Text style={[styles.listPriceText, { color: colors.primary }]}>
+          {valMidpoint !== null
+            ? formatPrice(valMidpoint, val?.currency)
+            : item.acquisition_price !== null
+            ? formatPrice(item.acquisition_price, item.acquisition_currency)
             : '—'}
         </Text>
-        <Text style={styles.listPriceLabel}>
-          {val ? 'EST. VALUE' : 'COST'}
+        <Text style={[styles.listPriceLabel, { color: colors.textMuted }]}>
+          {valMidpoint !== null ? 'EST. VALUE' : 'COST'}
         </Text>
       </View>
     </TouchableOpacity>
@@ -232,9 +253,11 @@ const ListCoinCard = memo(function ListCoinCard({
 
 export default function CollectionScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
   const {
     specimens,
     tags,
+    isLoading,
     loadSpecimens,
     loadTags,
     searchQuery,
@@ -252,6 +275,8 @@ export default function CollectionScreen() {
     isFavoriteFilter,
     selectedMetal,
     selectedCountry,
+    selectedEra,
+    selectedTagId,
     sortBy,
     sortOrder,
     setFilters,
@@ -260,29 +285,23 @@ export default function CollectionScreen() {
 
   const formatPrice = useSettingsStore((s) => s.formatPrice);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
 
   useEffect(() => {
     loadSpecimens();
     loadTags();
-  }, []);
+  }, [loadSpecimens, loadTags]);
 
-  const handleBulkDelete = () => {
-    Alert.alert(
-      'Delete Selected Specimens',
-      `Are you sure you want to delete ${selectedSpecimenIds.length} physical specimen(s)? Associated coin types will be preserved in the catalog.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            const count = deleteSelectedSpecimens();
-            Alert.alert('Deleted', `Removed ${count} specimen(s) from collection.`);
-          },
-        },
-      ]
-    );
-  };
+  const distinctValues = useMemo(() => specimenRepository.getDistinctFilterValues(), [specimens]);
+
+  const hasActiveFilters = Boolean(
+    selectedCountry || selectedMetal || selectedEra || selectedTagId || isFavoriteFilter
+  );
+
+  const selectedTag = useMemo(
+    () => tags.find((t) => t.id === selectedTagId),
+    [tags, selectedTagId]
+  );
 
   const renderGridItem = useCallback(
     ({ item }: { item: Specimen }) => (
@@ -290,6 +309,7 @@ export default function CollectionScreen() {
         item={item}
         isSelected={selectedSpecimenIds.includes(item.id)}
         isMultiSelectMode={isMultiSelectMode}
+        colors={colors}
         formatPrice={formatPrice}
         onPress={() => {
           if (isMultiSelectMode) {
@@ -310,6 +330,7 @@ export default function CollectionScreen() {
     [
       selectedSpecimenIds,
       isMultiSelectMode,
+      colors,
       formatPrice,
       toggleSelectSpecimenId,
       toggleMultiSelectMode,
@@ -324,6 +345,7 @@ export default function CollectionScreen() {
         item={item}
         isSelected={selectedSpecimenIds.includes(item.id)}
         isMultiSelectMode={isMultiSelectMode}
+        colors={colors}
         formatPrice={formatPrice}
         onPress={() => {
           if (isMultiSelectMode) {
@@ -344,6 +366,7 @@ export default function CollectionScreen() {
     [
       selectedSpecimenIds,
       isMultiSelectMode,
+      colors,
       formatPrice,
       toggleSelectSpecimenId,
       toggleMultiSelectMode,
@@ -353,101 +376,108 @@ export default function CollectionScreen() {
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Search and View Controls */}
-      <View style={styles.controlsBar}>
+      <View style={[styles.controlsBar, { borderBottomColor: colors.border }]}>
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="Search country, ruler, mint, metal..."
+          placeholder="Search country, ruler, mint, catalog #..."
           style={{ flex: 1 }}
         />
         <TouchableOpacity
-          style={styles.iconBtn}
+          style={[
+            styles.iconBtn,
+            {
+              backgroundColor: colors.surface,
+              borderColor: hasActiveFilters ? colors.primary : colors.border,
+            },
+          ]}
           onPress={() => setFilterModalVisible(true)}
         >
           <Ionicons
             name="filter"
             size={18}
-            color={
-              selectedCountry || selectedMetal || isFavoriteFilter
-                ? Colors.dark.primary
-                : Colors.dark.textSecondary
-            }
+            color={hasActiveFilters ? colors.primary : colors.textSecondary}
           />
         </TouchableOpacity>
         <TouchableOpacity
-          style={styles.iconBtn}
+          style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
           onPress={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
         >
           <Ionicons
             name={viewMode === 'grid' ? 'list' : 'grid-outline'}
             size={18}
-            color={Colors.dark.textSecondary}
+            color={colors.textSecondary}
           />
         </TouchableOpacity>
       </View>
 
       {/* Multi-Selection Control Banner */}
       {isMultiSelectMode ? (
-        <View style={styles.multiSelectBanner}>
-          <Text style={styles.selectedCountText}>
+        <View
+          style={[
+            styles.multiSelectBanner,
+            { backgroundColor: colors.surface, borderBottomColor: colors.primaryDark },
+          ]}
+        >
+          <Text style={[styles.selectedCountText, { color: colors.primary }]}>
             {selectedSpecimenIds.length} Selected
           </Text>
           <View style={styles.multiSelectActions}>
-            <TouchableOpacity onPress={selectAllSpecimens} style={styles.bannerBtn}>
-              <Text style={styles.bannerBtnText}>Select All</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={clearSelectedSpecimens} style={styles.bannerBtn}>
-              <Text style={styles.bannerBtnText}>Clear</Text>
+            <TouchableOpacity
+              onPress={selectAllSpecimens}
+              style={[styles.bannerBtn, { backgroundColor: colors.elevated }]}
+            >
+              <Text style={[styles.bannerBtnText, { color: colors.text }]}>Select All</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={handleBulkDelete}
-              style={[styles.bannerBtn, { backgroundColor: Colors.dark.dangerMuted }]}
+              onPress={clearSelectedSpecimens}
+              style={[styles.bannerBtn, { backgroundColor: colors.elevated }]}
+            >
+              <Text style={[styles.bannerBtnText, { color: colors.text }]}>Clear</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setDeleteConfirmVisible(true)}
+              style={[styles.bannerBtn, { backgroundColor: colors.dangerMuted }]}
               disabled={selectedSpecimenIds.length === 0}
             >
-              <Ionicons name="trash-outline" size={16} color={Colors.dark.danger} />
-              <Text style={[styles.bannerBtnText, { color: Colors.dark.danger, marginLeft: 4 }]}>
+              <Ionicons name="trash-outline" size={16} color={colors.danger} />
+              <Text style={[styles.bannerBtnText, { color: colors.danger, marginLeft: 4 }]}>
                 Delete
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => toggleMultiSelectMode(false)}
-              style={styles.bannerBtn}
+              style={[styles.bannerBtn, { backgroundColor: colors.elevated }]}
             >
-              <Text style={styles.bannerBtnText}>Done</Text>
+              <Text style={[styles.bannerBtnText, { color: colors.text }]}>Done</Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : null}
 
       {/* Active Filter Chips */}
-      {(selectedCountry || selectedMetal || isFavoriteFilter) && (
-        <View style={styles.activeChipsRow}>
+      {hasActiveFilters && (
+        <View style={[styles.activeChipsRow, { borderBottomColor: colors.border }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {selectedCountry && (
-              <Badge
-                label={`Country: ${selectedCountry}`}
-                style={styles.chip}
-                variant="gold"
-              />
+              <Badge label={`Country: ${selectedCountry}`} style={styles.chip} variant="gold" />
             )}
             {selectedMetal && (
-              <Badge
-                label={`Metal: ${selectedMetal}`}
-                style={styles.chip}
-                variant="silver"
-              />
+              <Badge label={`Metal: ${selectedMetal}`} style={styles.chip} variant="silver" />
+            )}
+            {selectedEra && (
+              <Badge label={`Era: ${selectedEra}`} style={styles.chip} variant="info" />
+            )}
+            {selectedTag && (
+              <Badge label={`Tag: ${selectedTag.name}`} style={styles.chip} variant="default" />
             )}
             {isFavoriteFilter && (
-              <Badge
-                label="Favorites Only"
-                style={styles.chip}
-                variant="warning"
-              />
+              <Badge label="Favorites Only" style={styles.chip} variant="warning" />
             )}
             <TouchableOpacity onPress={resetFilters} style={styles.clearChip}>
-              <Text style={styles.clearChipText}>Clear All</Text>
+              <Text style={[styles.clearChipText, { color: colors.primary }]}>Clear All</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -458,22 +488,23 @@ export default function CollectionScreen() {
         data={specimens}
         key={viewMode}
         numColumns={viewMode === 'grid' ? 2 : 1}
+        columnWrapperStyle={viewMode === 'grid' ? styles.gridRow : undefined}
         renderItem={viewMode === 'grid' ? renderGridItem : renderListItem}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         onRefresh={loadSpecimens}
-        refreshing={false}
+        refreshing={isLoading}
         initialNumToRender={8}
         maxToRenderPerBatch={10}
         windowSize={7}
         removeClippedSubviews={true}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Ionicons name="albums-outline" size={56} color={Colors.dark.textMuted} />
-            <Text style={styles.emptyTitle}>No Specimens Found</Text>
-            <Text style={styles.emptySub}>
-              {searchQuery || selectedCountry || selectedMetal
-                ? 'Try adjusting your search criteria or clearing filters.'
+            <Ionicons name="albums-outline" size={56} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No Specimens Found</Text>
+            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+              {searchQuery || hasActiveFilters
+                ? 'Try adjusting your search criteria or clearing active filters.'
                 : 'Your collection is empty. Scan physical coins or add them manually to build your inventory.'}
             </Text>
             <View style={styles.emptyButtonRow}>
@@ -501,23 +532,30 @@ export default function CollectionScreen() {
         onRequestClose={() => setFilterModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filter & Sort Collection</Text>
+          <View
+            style={[
+              styles.modalContent,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                Filter & Sort Collection
+              </Text>
               <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
-                <Ionicons name="close" size={24} color={Colors.dark.text} />
+                <Ionicons name="close" size={24} color={colors.text} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalBody}>
-              {/* Sort By Section */}
-              <Text style={styles.modalSectionTitle}>SORT ORDER</Text>
+              {/* Sort By */}
+              <Text style={[styles.modalSectionTitle, { color: colors.textMuted }]}>SORT ORDER</Text>
               <View style={styles.filterOptionsGrid}>
                 {[
                   { label: 'Recently Added', field: 'created_at', order: 'desc' },
                   { label: 'Oldest Added', field: 'created_at', order: 'asc' },
-                  { label: 'Year (Newest First)', field: 'year', order: 'desc' },
-                  { label: 'Year (Oldest First)', field: 'year', order: 'asc' },
+                  { label: 'Year (Newest)', field: 'year', order: 'desc' },
+                  { label: 'Year (Oldest)', field: 'year', order: 'asc' },
                   { label: 'Estimated Value', field: 'value', order: 'desc' },
                   { label: 'Country (A-Z)', field: 'country', order: 'asc' },
                   { label: 'Denomination', field: 'denomination', order: 'asc' },
@@ -526,12 +564,23 @@ export default function CollectionScreen() {
                   return (
                     <TouchableOpacity
                       key={idx}
-                      style={[styles.filterChip, isActive && styles.filterChipActive]}
-                      onPress={() => {
-                        setFilters({ sortBy: s.field as any, sortOrder: s.order as any });
-                      }}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: isActive ? colors.primaryDark : colors.elevated,
+                          borderColor: isActive ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() =>
+                        setFilters({ sortBy: s.field as any, sortOrder: s.order as any })
+                      }
                     >
-                      <Text style={[styles.filterChipText, isActive && styles.filterChipTextActive]}>
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
                         {s.label}
                       </Text>
                     </TouchableOpacity>
@@ -540,45 +589,142 @@ export default function CollectionScreen() {
               </View>
 
               {/* Favorites Filter */}
-              <Text style={styles.modalSectionTitle}>FAVORITES</Text>
+              <Text style={[styles.modalSectionTitle, { color: colors.textMuted }]}>FAVORITES</Text>
               <TouchableOpacity
-                style={[styles.filterChip, isFavoriteFilter && styles.filterChipActive]}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: isFavoriteFilter ? colors.primaryDark : colors.elevated,
+                    borderColor: isFavoriteFilter ? colors.primary : colors.border,
+                    alignSelf: 'flex-start',
+                  },
+                ]}
                 onPress={() => setFilters({ isFavorite: !isFavoriteFilter })}
               >
                 <Ionicons
                   name={isFavoriteFilter ? 'heart' : 'heart-outline'}
                   size={16}
-                  color={isFavoriteFilter ? '#FFFFFF' : Colors.dark.textSecondary}
+                  color={isFavoriteFilter ? '#FFFFFF' : colors.textSecondary}
                   style={{ marginRight: 6 }}
                 />
-                <Text style={[styles.filterChipText, isFavoriteFilter && styles.filterChipTextActive]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: isFavoriteFilter ? '#FFFFFF' : colors.textSecondary },
+                  ]}
+                >
                   Favorites Only
                 </Text>
               </TouchableOpacity>
 
+              {/* Country Filter */}
+              {distinctValues.countries.length > 0 && (
+                <>
+                  <Text style={[styles.modalSectionTitle, { color: colors.textMuted }]}>
+                    COUNTRY
+                  </Text>
+                  <View style={styles.filterOptionsGrid}>
+                    {distinctValues.countries.map((country) => {
+                      const isActive = selectedCountry === country;
+                      return (
+                        <TouchableOpacity
+                          key={country}
+                          style={[
+                            styles.filterChip,
+                            {
+                              backgroundColor: isActive ? colors.primaryDark : colors.elevated,
+                              borderColor: isActive ? colors.primary : colors.border,
+                            },
+                          ]}
+                          onPress={() =>
+                            setFilters({ country: isActive ? undefined : country })
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                            ]}
+                          >
+                            {country}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
               {/* Metal Filter */}
-              <Text style={styles.modalSectionTitle}>METAL COMPOSITION</Text>
+              <Text style={[styles.modalSectionTitle, { color: colors.textMuted }]}>
+                METAL COMPOSITION
+              </Text>
               <View style={styles.filterOptionsGrid}>
                 {['Gold', 'Silver', 'Bronze', 'Copper', 'Nickel'].map((metal) => {
                   const isActive = selectedMetal === metal;
                   return (
                     <TouchableOpacity
                       key={metal}
-                      style={[styles.filterChip, isActive && styles.filterChipActive]}
-                      onPress={() => {
-                        setFilters({ metal: isActive ? undefined : metal });
-                      }}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: isActive ? colors.primaryDark : colors.elevated,
+                          borderColor: isActive ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setFilters({ metal: isActive ? undefined : metal })}
                     >
-                      <Text style={[styles.filterChipText, isActive && styles.filterChipTextActive]}>
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
                         {metal}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
+
+              {/* Tags Filter */}
+              {tags.length > 0 && (
+                <>
+                  <Text style={[styles.modalSectionTitle, { color: colors.textMuted }]}>TAGS</Text>
+                  <View style={styles.filterOptionsGrid}>
+                    {tags.map((tag) => {
+                      const isActive = selectedTagId === tag.id;
+                      return (
+                        <TouchableOpacity
+                          key={tag.id}
+                          style={[
+                            styles.filterChip,
+                            {
+                              backgroundColor: isActive ? colors.primaryDark : colors.elevated,
+                              borderColor: isActive ? colors.primary : colors.border,
+                            },
+                          ]}
+                          onPress={() =>
+                            setFilters({ tagId: isActive ? undefined : tag.id })
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                            ]}
+                          >
+                            {tag.name}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
             </ScrollView>
 
-            <View style={styles.modalFooter}>
+            <View style={[styles.modalFooter, { borderTopColor: colors.border }]}>
               <Button
                 title="Reset Filters"
                 variant="outline"
@@ -597,30 +743,47 @@ export default function CollectionScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Cross-platform Bulk Delete Confirmation */}
+      <ActionModal
+        visible={deleteConfirmVisible}
+        title="Delete Selected Specimens"
+        message={`Remove ${selectedSpecimenIds.length} physical specimen(s) from your vault? Underlying coin types remain preserved in the catalog.`}
+        onClose={() => setDeleteConfirmVisible(false)}
+        actions={[
+          {
+            label: `Delete ${selectedSpecimenIds.length} Specimen(s)`,
+            variant: 'danger',
+            icon: 'trash-outline',
+            onPress: () => {
+              deleteSelectedSpecimens();
+            },
+          },
+          {
+            label: 'Cancel',
+            variant: 'cancel',
+            onPress: () => {},
+          },
+        ]}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.dark.background,
-  },
+  container: { flex: 1 },
   controlsBar: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: Spacing.md,
     gap: Spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.dark.border,
   },
   iconBtn: {
     width: 44,
     height: 44,
     borderRadius: BorderRadius.md,
-    backgroundColor: Colors.dark.surface,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -628,245 +791,124 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: Colors.dark.surface,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs + 2,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.dark.primaryDark,
   },
-  selectedCountText: {
-    ...Typography.caption,
-    color: Colors.dark.primaryLight,
-    fontWeight: '700',
-  },
-  multiSelectActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
+  selectedCountText: { ...Typography.caption, fontWeight: '700' },
+  multiSelectActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   bannerBtn: {
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: BorderRadius.sm,
-    backgroundColor: Colors.dark.elevated,
     flexDirection: 'row',
     alignItems: 'center',
   },
-  bannerBtnText: {
-    ...Typography.micro,
-    color: Colors.dark.text,
-  },
+  bannerBtnText: { ...Typography.micro },
   activeChipsRow: {
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.dark.border,
   },
-  chip: {
-    marginRight: 8,
-  },
-  clearChip: {
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-  },
-  clearChipText: {
-    ...Typography.micro,
-    color: Colors.dark.primary,
-    fontWeight: '700',
-  },
-  listContent: {
-    padding: Spacing.md,
-    paddingBottom: Spacing.xxl,
+  chip: { marginRight: 8 },
+  clearChip: { justifyContent: 'center', paddingHorizontal: 8 },
+  clearChipText: { ...Typography.micro, fontWeight: '700' },
+  listContent: { padding: Spacing.md, paddingBottom: Spacing.xxl },
+  gridRow: {
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
   },
   gridCard: {
-    flex: 1,
-    margin: Spacing.xs,
-    backgroundColor: Colors.dark.surface,
+    width: '48.5%',
     borderRadius: BorderRadius.md,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
-    padding: Spacing.sm,
+    padding: Spacing.sm + 2,
     alignItems: 'center',
     position: 'relative',
   },
-  selectedBorder: {
-    borderColor: Colors.dark.primary,
-    backgroundColor: '#C5A15A15',
-  },
-  checkboxContainer: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    zIndex: 10,
-  },
-  favIconWrapper: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    zIndex: 10,
-  },
-  avatarMargin: {
-    marginVertical: Spacing.xs,
-  },
-  gridDenom: {
-    ...Typography.caption,
-    color: Colors.dark.text,
-    fontWeight: '700',
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  gridCountry: {
-    ...Typography.micro,
-    color: Colors.dark.textSecondary,
-    marginTop: 1,
-    textAlign: 'center',
-  },
+  checkboxContainer: { position: 'absolute', top: 6, left: 6, zIndex: 10 },
+  favIconWrapper: { position: 'absolute', top: 6, right: 6, zIndex: 10 },
+  avatarMargin: { marginVertical: Spacing.xs },
+  gridDenom: { ...Typography.caption, fontWeight: '700', marginTop: 4, textAlign: 'center' },
+  gridCountry: { ...Typography.micro, marginTop: 1, textAlign: 'center' },
   gridBadgeRow: {
     flexDirection: 'row',
     gap: 4,
     marginTop: 6,
     marginBottom: 4,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
   },
-  gridValuation: {
-    ...Typography.caption,
-    color: Colors.dark.primaryLight,
-    fontWeight: '700',
-    marginTop: 2,
-  },
+  gridValuation: { ...Typography.caption, fontWeight: '700', marginTop: 2 },
   listCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.dark.surface,
     borderRadius: BorderRadius.md,
     borderWidth: 1,
-    borderColor: Colors.dark.border,
     padding: Spacing.sm + 2,
     marginBottom: Spacing.sm,
   },
-  listDetails: {
-    flex: 1,
-    marginLeft: Spacing.md,
-  },
+  listDetails: { flex: 1, marginLeft: Spacing.md },
   listHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  listTitle: {
-    ...Typography.subtitle,
-    color: Colors.dark.text,
-    fontSize: 15,
-    flex: 1,
-    marginRight: 6,
-  },
-  listSubtitle: {
-    ...Typography.caption,
-    color: Colors.dark.textSecondary,
-    marginTop: 2,
-  },
-  listBadges: {
-    flexDirection: 'row',
-    marginTop: 6,
-  },
-  listPriceCol: {
-    alignItems: 'flex-end',
-    marginLeft: Spacing.sm,
-  },
-  listPriceText: {
-    ...Typography.subtitle,
-    color: Colors.dark.primaryLight,
-    fontWeight: '700',
-  },
-  listPriceLabel: {
-    ...Typography.micro,
-    color: Colors.dark.textMuted,
-    marginTop: 1,
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    paddingVertical: Spacing.xxl,
-  },
-  emptyTitle: {
-    ...Typography.title,
-    color: Colors.dark.text,
-    marginTop: Spacing.md,
-  },
+  listTitle: { ...Typography.subtitle, fontSize: 15, flex: 1, marginRight: 6 },
+  listSubtitle: { ...Typography.caption, marginTop: 2 },
+  listBadges: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 },
+  listPriceCol: { alignItems: 'flex-end', marginLeft: Spacing.sm },
+  listPriceText: { ...Typography.subtitle, fontWeight: '700' },
+  listPriceLabel: { ...Typography.micro, marginTop: 1 },
+  emptyContainer: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyTitle: { ...Typography.title, marginTop: Spacing.md },
   emptySub: {
     ...Typography.body,
-    color: Colors.dark.textSecondary,
     textAlign: 'center',
     marginTop: Spacing.xs,
     marginBottom: Spacing.lg,
     paddingHorizontal: Spacing.lg,
   },
-  emptyButtonRow: {
-    flexDirection: 'row',
-  },
+  emptyButtonRow: { flexDirection: 'row', gap: Spacing.sm },
   modalOverlay: {
     flex: 1,
-    backgroundColor: '#00000099',
+    backgroundColor: 'rgba(0,0,0,0.7)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: Colors.dark.surface,
     borderTopLeftRadius: BorderRadius.xl,
     borderTopRightRadius: BorderRadius.xl,
     borderWidth: 1,
-    borderColor: Colors.dark.borderLight,
-    maxHeight: '80%',
-    padding: Spacing.lg,
+    maxHeight: '85%',
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: Spacing.md,
+    padding: Spacing.md,
+    borderBottomWidth: 1,
   },
-  modalTitle: {
-    ...Typography.title,
-    color: Colors.dark.primaryLight,
-  },
-  modalBody: {
-    marginBottom: Spacing.md,
-  },
+  modalTitle: { ...Typography.title, fontWeight: '700' },
+  modalBody: { padding: Spacing.md },
   modalSectionTitle: {
     ...Typography.micro,
-    color: Colors.dark.textMuted,
     letterSpacing: 0.8,
     marginTop: Spacing.md,
     marginBottom: Spacing.xs,
   },
-  filterOptionsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  filterOptionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: BorderRadius.md,
-    backgroundColor: Colors.dark.elevated,
-    borderWidth: 1,
-    borderColor: Colors.dark.border,
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
   },
-  filterChipActive: {
-    backgroundColor: Colors.dark.primaryDark,
-    borderColor: Colors.dark.primary,
-  },
-  filterChipText: {
-    ...Typography.caption,
-    color: Colors.dark.text,
-  },
-  filterChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
+  filterChipText: { ...Typography.caption, fontWeight: '600' },
   modalFooter: {
     flexDirection: 'row',
-    paddingTop: Spacing.sm,
+    padding: Spacing.md,
     borderTopWidth: 1,
-    borderTopColor: Colors.dark.border,
   },
 });

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { View, Image, Text, StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
+import { View, Image, Text, StyleSheet, TouchableOpacity, ViewStyle, StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, BorderRadius } from '../constants/theme';
+import { useThemeColors } from '../constants/theme';
 
 export interface CoinAvatarProps {
   obverseUri?: string | null;
@@ -11,7 +11,7 @@ export interface CoinAvatarProps {
   year?: number | null;
   size?: number;
   allowToggleSide?: boolean;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 }
 
 export const CoinAvatar: React.FC<CoinAvatarProps> = ({
@@ -24,35 +24,30 @@ export const CoinAvatar: React.FC<CoinAvatarProps> = ({
   allowToggleSide = true,
   style,
 }) => {
+  const colors = useThemeColors();
   const [showReverse, setShowReverse] = useState(false);
 
-  const activeUri = showReverse ? (reverseUri || obverseUri) : (obverseUri || reverseUri);
+  const activeUri = showReverse ? reverseUri || obverseUri : obverseUri || reverseUri;
   const canToggle = allowToggleSide && !!obverseUri && !!reverseUri;
 
   const getMetalTheme = () => {
     const m = (metal || '').toLowerCase();
     if (m.includes('gold')) {
-      return { border: Colors.dark.gold, bg: '#2B2312', rim: '#D4AF3788' };
+      return { border: colors.gold, bg: `${colors.gold}1A` };
     }
     if (m.includes('silver')) {
-      return { border: Colors.dark.silver, bg: '#222629', rim: '#C0C0C088' };
+      return { border: colors.silver, bg: `${colors.silver}1A` };
     }
     if (m.includes('bronze')) {
-      return { border: Colors.dark.bronze, bg: '#2A1E14', rim: '#CD7F3288' };
+      return { border: colors.bronze, bg: `${colors.bronze}1A` };
     }
     if (m.includes('copper')) {
-      return { border: Colors.dark.copper, bg: '#2C1B12', rim: '#B8733388' };
+      return { border: colors.copper, bg: `${colors.copper}1A` };
     }
-    return { border: Colors.dark.primaryDark, bg: Colors.dark.elevated, rim: '#C5A15A44' };
+    return { border: colors.primaryDark, bg: colors.elevated };
   };
 
   const theme = getMetalTheme();
-
-  const handleToggle = () => {
-    if (canToggle) {
-      setShowReverse(!showReverse);
-    }
-  };
 
   const containerStyle = {
     width: size,
@@ -66,7 +61,9 @@ export const CoinAvatar: React.FC<CoinAvatarProps> = ({
   return (
     <TouchableOpacity
       activeOpacity={canToggle ? 0.75 : 1}
-      onPress={handleToggle}
+      onPress={() => {
+        if (canToggle) setShowReverse((prev) => !prev);
+      }}
       disabled={!canToggle}
       style={[styles.container, containerStyle, style]}
     >
@@ -85,7 +82,10 @@ export const CoinAvatar: React.FC<CoinAvatarProps> = ({
           <Ionicons name="disc-outline" size={size * 0.42} color={theme.border} />
           {denomination ? (
             <Text
-              style={[styles.denomText, { fontSize: Math.max(9, Math.floor(size * 0.14)) }]}
+              style={[
+                styles.denomText,
+                { color: colors.text, fontSize: Math.max(9, Math.floor(size * 0.14)) },
+              ]}
               numberOfLines={1}
             >
               {denomination}
@@ -93,7 +93,10 @@ export const CoinAvatar: React.FC<CoinAvatarProps> = ({
           ) : null}
           {year ? (
             <Text
-              style={[styles.yearText, { fontSize: Math.max(8, Math.floor(size * 0.12)) }]}
+              style={[
+                styles.yearText,
+                { color: colors.textSecondary, fontSize: Math.max(8, Math.floor(size * 0.12)) },
+              ]}
               numberOfLines={1}
             >
               {year > 0 ? year : `${Math.abs(year)} BCE`}
@@ -103,8 +106,10 @@ export const CoinAvatar: React.FC<CoinAvatarProps> = ({
       )}
 
       {canToggle && (
-        <View style={styles.sideBadge}>
-          <Text style={styles.sideBadgeText}>{showReverse ? 'REV' : 'OBV'}</Text>
+        <View style={[styles.sideBadge, { borderColor: colors.primary }]}>
+          <Text style={[styles.sideBadgeText, { color: colors.primaryLight }]}>
+            {showReverse ? 'REV' : 'OBV'}
+          </Text>
         </View>
       )}
     </TouchableOpacity>
@@ -126,12 +131,10 @@ const styles = StyleSheet.create({
     padding: 2,
   },
   denomText: {
-    color: Colors.dark.text,
     fontWeight: '700',
     marginTop: 1,
   },
   yearText: {
-    color: Colors.dark.textSecondary,
     fontWeight: '500',
   },
   sideBadge: {
@@ -142,10 +145,8 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: 4,
     borderWidth: 0.5,
-    borderColor: Colors.dark.primary,
   },
   sideBadgeText: {
-    color: Colors.dark.primaryLight,
     fontSize: 8,
     fontWeight: '700',
     letterSpacing: 0.4,

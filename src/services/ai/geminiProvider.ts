@@ -35,37 +35,108 @@ export class GeminiParsingError extends Error {
   }
 }
 
+function extractJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch && fenceMatch[1]) {
+    return fenceMatch[1].trim();
+  }
+  return trimmed;
+}
+
+async function imageUriToInlineData(uri: string): Promise<{ mimeType: string; data: string }> {
+  const optimizedUri = await imageProcessor.prepareForInference(uri);
+
+  if (optimizedUri.startsWith('data:')) {
+    const commaIdx = optimizedUri.indexOf(',');
+    const meta = commaIdx >= 0 ? optimizedUri.slice(0, commaIdx) : '';
+    const data = commaIdx >= 0 ? optimizedUri.slice(commaIdx + 1) : '';
+    const mimeType = meta.split(':')[1]?.split(';')[0] || 'image/jpeg';
+    return { mimeType, data };
+  }
+
+  if (optimizedUri.startsWith('blob:') || optimizedUri.startsWith('http://') || optimizedUri.startsWith('https://')) {
+    const res = await fetch(optimizedUri);
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const data = typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
+    return { mimeType: 'image/jpeg', data };
+  }
+
+  const base64 = await FileSystem.readAsStringAsync(optimizedUri, {
+    encoding: 'base64',
+  });
+  return { mimeType: 'image/jpeg', data: base64 };
+}
+
 export class GeminiCoinIdentificationProvider implements CoinIdentificationProvider {
   providerName = 'Google Gemini 2.5 Flash Multimodal Vision API';
   private apiKey: string;
   private timeoutMs: number;
+  private model: string;
 
-  constructor(apiKey: string, timeoutMs = 25000) {
+  constructor(apiKey: string, timeoutMs = 30000, model = 'gemini-2.5-flash') {
     this.apiKey = apiKey;
     this.timeoutMs = timeoutMs;
+    this.model = model;
   }
 
   setApiKey(key: string) {
     this.apiKey = key;
   }
 
+  async testConnection(): Promise<{ ok: boolean; message: string }> {
+    const key = this.apiKey.trim();
+    if (!key) {
+      return { ok: false, message: 'No API key provided.' };
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}`;
+      const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          'x-goog-api-key': key,
+        },
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        return { ok: true, message: `Connected to ${this.model} successfully.` };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, message: 'API key rejected (unauthorized). Verify your Google AI Studio key.' };
+      }
+      return { ok: false, message: `API responded with status ${response.status}.` };
+    } catch (err: any) {
+      return { ok: false, message: err.message || 'Network check failed.' };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
   async identify(input: IdentificationInput): Promise<CoinIdentificationResult> {
     if (!this.apiKey || !this.apiKey.trim()) {
       throw new GeminiAuthError(
-        'Gemini API Key is not configured. Please enter your Gemini API key in Settings or switch to the Sandbox Provider.'
+        'Gemini API Key is not configured. Please enter your Gemini API key in Settings or switch to Offline Demo mode.'
       );
     }
 
     const parts: any[] = [];
 
-    // System prompt for numismatic precision
     const systemPrompt = `You are a world-class numismatic computer vision expert.
-Identify the physical coin shown in the provided photograph(s).
+Identify the physical coin shown in the provided photograph(s) and assess its visible preservation/condition.
 Follow strict numismatic rules:
 1. Never invent catalog references or mint marks. If not clearly visible or established, return null or empty array.
 2. Return confidence scores between 0.0 and 1.0 for each attribute.
 3. If only one side (e.g. obverse) is provided, acknowledge that mint mark or reverse details might be uncertain.
-4. Output must be strictly valid JSON matching this schema:
+4. For condition_assessment, describe ONLY surface wear, luster, strike, scratches, or cleaning indicators actually visible in the photograph(s). If glare or blur prevents judging a feature, state that explicitly.
+5. For ancient BCE dates, use negative integers (e.g. -440 for 440 BCE).
+6. Output strictly valid JSON matching this schema:
 {
   "country": string,
   "denomination": string,
@@ -108,65 +179,38 @@ Follow strict numismatic rules:
     }
   ],
   "uncertain_attributes": string[],
-  "numismatic_notes": string or null
+  "numismatic_notes": string or null,
+  "condition_assessment": {
+    "estimated_grade": string,
+    "numerical_grade_min": number,
+    "numerical_grade_max": number,
+    "confidence": number,
+    "summary": string,
+    "observations": [
+      {
+        "category": "wear" | "luster" | "surface" | "scratches" | "cleaning" | "strike",
+        "observation": string,
+        "severity": "minor" | "moderate" | "significant"
+      }
+    ]
+  }
 }`;
 
     parts.push({ text: systemPrompt });
 
-    if (input.userHints) {
+    if (input.userHints && (input.userHints.countryHint || input.userHints.yearHint || input.userHints.notes)) {
       parts.push({
-        text: `User notes or hints: Country hint: ${input.userHints.countryHint || 'none'}, Year hint: ${input.userHints.yearHint || 'none'}`
+        text: `Collector hints: Country=${input.userHints.countryHint || 'none'}, Year=${input.userHints.yearHint ?? 'none'}, Notes=${input.userHints.notes || 'none'}`,
       });
     }
 
-    // Downscale obverse image for fast network transmission & memory safety
-    const optimizedObverseUri = await imageProcessor.prepareForInference(input.obverseImageUri);
-
     try {
-      if (optimizedObverseUri.startsWith('data:')) {
-        const [meta, data] = optimizedObverseUri.split(',');
-        const mimeType = meta.split(':')[1]?.split(';')[0] || 'image/jpeg';
-        parts.push({
-          inlineData: {
-            mimeType,
-            data,
-          },
-        });
-      } else {
-        const base64Obverse = await FileSystem.readAsStringAsync(optimizedObverseUri, {
-          encoding: 'base64',
-        });
-        parts.push({
-          inlineData: {
-            mimeType: 'image/jpeg',
-            data: base64Obverse,
-          },
-        });
-      }
+      const obverseInline = await imageUriToInlineData(input.obverseImageUri);
+      parts.push({ inlineData: obverseInline });
 
-      // Convert reverse image if provided
       if (input.reverseImageUri) {
-        const optimizedReverseUri = await imageProcessor.prepareForInference(input.reverseImageUri);
-        if (optimizedReverseUri.startsWith('data:')) {
-          const [meta, data] = optimizedReverseUri.split(',');
-          const mimeType = meta.split(':')[1]?.split(';')[0] || 'image/jpeg';
-          parts.push({
-            inlineData: {
-              mimeType,
-              data,
-            },
-          });
-        } else {
-          const base64Reverse = await FileSystem.readAsStringAsync(optimizedReverseUri, {
-            encoding: 'base64',
-          });
-          parts.push({
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: base64Reverse,
-            },
-          });
-        }
+        const reverseInline = await imageUriToInlineData(input.reverseImageUri);
+        parts.push({ inlineData: reverseInline });
       }
     } catch (readErr) {
       throw new GeminiServiceError(
@@ -174,7 +218,7 @@ Follow strict numismatic rules:
       );
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${this.apiKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -185,13 +229,10 @@ Follow strict numismatic rules:
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey.trim(),
         },
         body: JSON.stringify({
-          contents: [
-            {
-              parts,
-            },
-          ],
+          contents: [{ parts }],
           generationConfig: {
             responseMimeType: 'application/json',
             temperature: 0.1,
@@ -208,14 +249,13 @@ Follow strict numismatic rules:
       clearTimeout(timeoutId);
     }
 
-    // Detailed HTTP status handling
     if (!response.ok) {
       const errText = await response.text();
       if (response.status === 401 || response.status === 403) {
         throw new GeminiAuthError(`Gemini API key is invalid or unauthorized (${response.status}): ${errText}`);
       }
       if (response.status === 429) {
-        throw new GeminiRateLimitError(`Gemini API rate limit or quota exceeded (429). Please wait before trying again.`);
+        throw new GeminiRateLimitError('Gemini API rate limit or quota exceeded (429). Please wait before trying again.');
       }
       if (response.status >= 500) {
         throw new GeminiServiceError(`Gemini vision service is temporarily unavailable (${response.status}). Please try again shortly.`, response.status);
@@ -230,14 +270,19 @@ Follow strict numismatic rules:
       throw new GeminiParsingError(`Failed to parse Gemini response envelope as JSON: ${jsonErr.message}`);
     }
 
-    const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const firstCandidate = data.candidates?.[0];
+    if (firstCandidate?.finishReason === 'SAFETY') {
+      throw new GeminiServiceError('Gemini blocked the response due to safety filters. Try retaking a clearer coin-only photo.');
+    }
+
+    const candidateText = firstCandidate?.content?.parts?.[0]?.text;
     if (!candidateText) {
       throw new GeminiParsingError('No identification candidates received from Gemini API.', JSON.stringify(data));
     }
 
     let parsedJson: any;
     try {
-      parsedJson = JSON.parse(candidateText);
+      parsedJson = JSON.parse(extractJsonText(candidateText));
     } catch (parseErr: any) {
       throw new GeminiParsingError(
         `Gemini returned malformed non-JSON text: ${parseErr.message}`,

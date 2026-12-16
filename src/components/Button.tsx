@@ -6,9 +6,11 @@ import {
   ActivityIndicator,
   ViewStyle,
   TextStyle,
+  StyleProp,
+  Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Colors, BorderRadius, Spacing, Typography } from '../constants/theme';
+import { BorderRadius, Spacing, useThemeColors } from '../constants/theme';
 
 export interface ButtonProps {
   title: string;
@@ -18,8 +20,8 @@ export interface ButtonProps {
   disabled?: boolean;
   loading?: boolean;
   icon?: React.ReactNode;
-  style?: ViewStyle;
-  textStyle?: TextStyle;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
   hapticFeedback?: boolean;
 }
 
@@ -35,9 +37,11 @@ export const Button: React.FC<ButtonProps> = ({
   textStyle,
   hapticFeedback = true,
 }) => {
+  const colors = useThemeColors();
+
   const handlePress = () => {
     if (disabled || loading) return;
-    if (hapticFeedback) {
+    if (hapticFeedback && Platform.OS !== 'web') {
       try {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch {}
@@ -46,21 +50,21 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getContainerStyles = (): ViewStyle => {
-    let bg = Colors.dark.primary;
-    let border = Colors.dark.primary;
+    let bg = colors.primary;
+    let border = colors.primary;
 
     switch (variant) {
       case 'secondary':
-        bg = Colors.dark.elevated;
-        border = Colors.dark.borderLight;
+        bg = colors.elevated;
+        border = colors.borderLight;
         break;
       case 'outline':
         bg = 'transparent';
-        border = Colors.dark.primary;
+        border = colors.primary;
         break;
       case 'danger':
-        bg = Colors.dark.danger;
-        border = Colors.dark.danger;
+        bg = colors.danger;
+        border = colors.danger;
         break;
       case 'ghost':
         bg = 'transparent';
@@ -68,8 +72,8 @@ export const Button: React.FC<ButtonProps> = ({
         break;
       case 'primary':
       default:
-        bg = Colors.dark.primary;
-        border = Colors.dark.primary;
+        bg = colors.primary;
+        border = colors.primary;
         break;
     }
 
@@ -78,15 +82,15 @@ export const Button: React.FC<ButtonProps> = ({
 
     if (size === 'sm') {
       paddingVertical = Spacing.xs + 2;
-      paddingHorizontal = Spacing.sm;
+      paddingHorizontal = Spacing.sm + 2;
     } else if (size === 'lg') {
       paddingVertical = Spacing.md;
       paddingHorizontal = Spacing.lg;
     }
 
     return {
-      backgroundColor: disabled ? Colors.dark.surfaceHighlight : bg,
-      borderColor: disabled ? Colors.dark.border : border,
+      backgroundColor: disabled ? colors.surfaceHighlight : bg,
+      borderColor: disabled ? colors.border : border,
       borderWidth: variant === 'outline' || variant === 'secondary' ? 1 : 0,
       paddingVertical,
       paddingHorizontal,
@@ -95,27 +99,27 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getTextStyles = (): TextStyle => {
-    let color = Colors.dark.textInverse;
+    let color = colors.textInverse;
 
     switch (variant) {
       case 'secondary':
-        color = Colors.dark.text;
+        color = colors.text;
         break;
       case 'outline':
       case 'ghost':
-        color = Colors.dark.primary;
+        color = colors.primary;
         break;
       case 'danger':
         color = '#FFFFFF';
         break;
       case 'primary':
       default:
-        color = '#101214'; // dark on gold
+        color = '#101214';
         break;
     }
 
     return {
-      color: disabled ? Colors.dark.textMuted : color,
+      color: disabled ? colors.textMuted : color,
       fontSize: size === 'sm' ? 12 : size === 'lg' ? 16 : 14,
       fontWeight: '600',
       letterSpacing: 0.3,
@@ -132,7 +136,7 @@ export const Button: React.FC<ButtonProps> = ({
       {loading ? (
         <ActivityIndicator
           size="small"
-          color={variant === 'primary' ? Colors.dark.textInverse : Colors.dark.primary}
+          color={variant === 'primary' ? '#101214' : colors.primary}
         />
       ) : (
         <>

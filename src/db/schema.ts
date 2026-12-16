@@ -100,6 +100,8 @@ export interface ValuationRecord {
   specimen_id: string;
   estimated_value_min: number;
   estimated_value_max: number;
+  melt_value?: number | null;
+  numismatic_premium?: number | null;
   currency: string;
   valuation_type: 'numismatic_market' | 'intrinsic_metal' | 'auction_realized' | 'retail_asking';
   source: string;
@@ -225,6 +227,8 @@ CREATE TABLE IF NOT EXISTS valuation_records (
   specimen_id TEXT NOT NULL,
   estimated_value_min REAL NOT NULL,
   estimated_value_max REAL NOT NULL,
+  melt_value REAL,
+  numismatic_premium REAL,
   currency TEXT NOT NULL DEFAULT 'USD',
   valuation_type TEXT NOT NULL DEFAULT 'numismatic_market',
   source TEXT NOT NULL,
@@ -233,6 +237,12 @@ CREATE TABLE IF NOT EXISTS valuation_records (
   valuation_date TEXT NOT NULL,
   notes TEXT,
   FOREIGN KEY (specimen_id) REFERENCES specimens(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS tags (
